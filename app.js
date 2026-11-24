@@ -10,6 +10,203 @@
 const $ = (id) => document.getElementById(id);
 
 /**
+ * System-generated motorcycle record numbers mapped by plate.
+ */
+const MOTORCYCLE_RECORD_NOS = {
+  "GHI-3412": "MC-0001",
+  "JKL-7821": "MC-0002",
+  "MNO-9043": "MC-0003",
+  "XYZ-1122": "MC-0004",
+  "QWE-5544": "MC-0005",
+  "DEF-5678": "MC-0006",
+  "RTY-3321": "MC-0007"
+};
+
+/** One-time saved-data normalization version marker for Service Status consistency. */
+const DEMO_FIX_VERSION = "svc-1";
+
+/** Label for the assignment row on Service Status and Mechanic My Jobs cards. */
+const ASSIGNED_LABEL = "ASSIGNED";
+
+/** Profile titles for mechanics displayed in the header user chip, drawer user block, and Switch account list. */
+const MECHANIC_PROFILE_TITLES = {
+  Larpus: "Chief Mechanic",
+  Hiyo: "Sub-Mechanic"
+};
+
+/** Demo assisting mechanic assignments keyed by work order ID or plate. */
+const DEMO_ASSISTING = {
+  "XYZ-1122": "Hiyo",
+  w16: "Hiyo",
+  w15: "Hiyo"
+};
+
+/** Ordered plates for the 7 active jobs on Service Status. */
+const ACTIVE_SERVICE_PLATES = [
+  "GHI-3412",
+  "JKL-7821",
+  "MNO-9043",
+  "XYZ-1122",
+  "QWE-5544",
+  "DEF-5678",
+  "RTY-3321"
+];
+
+/**
+ * Returns true when card titles should display the motorcycle record number instead of the plate (Mechanic role only).
+ * @returns {boolean}
+ */
+function usesRecordNoTitles() {
+  const u = typeof getCurrentUser === "function" ? getCurrentUser() : null;
+  return Boolean(u && u.activeRole === "mechanic");
+}
+
+/**
+ * Returns the system-generated motorcycle record number for a plate string, job object, or motorcycle object.
+ * @param {string|Object} target - Plate string, work order object, or motorcycle object.
+ * @returns {string} Motorcycle record number (e.g. "MC-0001") or "Unregistered" ("" when passed an unknown raw string).
+ */
+function getMotorcycleRecordNo(target) {
+  if (!target) return "";
+  if (typeof target === "string") {
+    const clean = target.trim().toUpperCase();
+    if (typeof D !== "undefined" && D && Array.isArray(D.bk)) {
+      const found = D.bk.find((b) => b && b.plate && b.plate.trim().toUpperCase() === clean);
+      if (found && found.recordNo) return found.recordNo;
+    }
+    return MOTORCYCLE_RECORD_NOS[clean] || "";
+  }
+  if (typeof target === "object") {
+    let b = null;
+    if (target.bid && typeof bike === "function") {
+      b = bike(target.bid);
+    }
+    const rawPlate = (b && b.plate) || target.plate || "";
+    const cleanPlate = typeof rawPlate === "string" ? rawPlate.trim().toUpperCase() : "";
+    if (!b && cleanPlate && typeof D !== "undefined" && D && Array.isArray(D.bk)) {
+      b = D.bk.find((x) => x && x.plate && x.plate.trim().toUpperCase() === cleanPlate) || null;
+    }
+    if (b && b.recordNo) return b.recordNo;
+    if (target.recordNo) return target.recordNo;
+    if (cleanPlate && MOTORCYCLE_RECORD_NOS[cleanPlate]) return MOTORCYCLE_RECORD_NOS[cleanPlate];
+    return "Unregistered";
+  }
+  return "";
+}
+
+/**
+ * Resolves a mechanic identifier (user ID or display name) to the user's display name, or "" if unassigned.
+ * @param {string} val - Mechanic name or user ID.
+ * @returns {string} Display name or empty string.
+ */
+function resolveMechanicName(val) {
+  if (!val || typeof val !== "string") return "";
+  const trimmed = val.trim();
+  if (!trimmed || trimmed === "\u2014" || trimmed === "-" || trimmed.toLowerCase() === "unassigned" || trimmed.toLowerCase() === "staff") {
+    return "";
+  }
+  if (typeof loadUsers === "function") {
+    const users = loadUsers();
+    const match = Array.isArray(users)
+      ? users.find((u) => u && (u.id === trimmed || (u.name && u.name.trim().toLowerCase() === trimmed.toLowerCase())))
+      : null;
+    if (match && match.name) {
+      return typeof displayUserName === "function" ? displayUserName(match.name) : match.name.trim();
+    }
+  }
+  return trimmed;
+}
+
+/**
+ * Pure, null-safe helper returning assigned mechanics for a job as [{ name, role }].
+ * Places Lead first, followed by deduplicated Assisting mechanics (never repeating the Lead).
+ * Returns [] when nobody is assigned or when job is Waiting for Mechanic.
+ * @param {Object|null} job - Work order or card record.
+ * @returns {Array<{name: string, role: string}>}
+ */
+function getJobAssignees(job) {
+  if (!job || typeof job !== "object") return [];
+  const st = (job.st || "").trim();
+  const filter = (job.filter || "").trim();
+  if (st === "Waiting for Mechanic" || filter === "waiting") {
+    return [];
+  }
+  const leadRaw = job.mech !== undefined ? job.mech : (job.lead !== undefined ? job.lead : (job.markedBy || ""));
+  const leadName = resolveMechanicName(leadRaw);
+  const result = [];
+  const seen = new Set();
+
+  if (leadName) {
+    result.push({ name: leadName, role: "Lead" });
+    seen.add(leadName.toLowerCase());
+  }
+
+  let assistSource = null;
+  if (Object.prototype.hasOwnProperty.call(job, "assistingMechanic")) {
+    assistSource = job.assistingMechanic;
+  } else {
+    const b = (job.bid && typeof bike === "function") ? bike(job.bid) : null;
+    const plateKey = ((b && b.plate) || job.plate || "").trim().toUpperCase();
+    if (job.id && Object.prototype.hasOwnProperty.call(DEMO_ASSISTING, job.id)) {
+      assistSource = DEMO_ASSISTING[job.id];
+    } else if (plateKey && Object.prototype.hasOwnProperty.call(DEMO_ASSISTING, plateKey)) {
+      assistSource = DEMO_ASSISTING[plateKey];
+    }
+  }
+
+  const assistArr = Array.isArray(assistSource)
+    ? assistSource
+    : (assistSource ? [assistSource] : []);
+
+  assistArr.forEach((raw) => {
+    const aName = resolveMechanicName(String(raw || ""));
+    if (aName && !seen.has(aName.toLowerCase())) {
+      seen.add(aName.toLowerCase());
+      result.push({ name: aName, role: "Assisting" });
+    }
+  });
+
+  return result;
+}
+
+/**
+ * Formats a 4-digit motorcycle record number with the given prefix (default "MC-0001", no year).
+ * @param {number} [seq=1] - Sequence number.
+ * @param {string} [prefix="MC-"] - Record number prefix.
+ * @returns {string} Formatted record number string.
+ */
+function nextMotorcycleRecordNo(seq = 1, prefix = "MC-") {
+  const num = Math.max(1, Number(seq) || 1);
+  const digits = String(num).padStart(4, "0");
+  const p = typeof prefix === "string" ? prefix : "MC-";
+  return `${p}${digits}`;
+}
+
+/**
+ * Active service categories shown in System Settings.
+ */
+const SERVICE_CATEGORIES = [
+  "Engine Repair",
+  "Mechanical Repair",
+  "Maintenance Service",
+  "Electrical and Accessory Service"
+];
+
+/**
+ * Default values for the stored System Settings object in D.settings ("moto1").
+ */
+const DEFAULT_SYSTEM_SETTINGS = {
+  shopName: "JC's Motor Shop",
+  shopAddress: "Nadekkan, Catlubong, Buguias, Benguet",
+  operatingSince: "2020",
+  contactInfo: "",
+  recordPrefix: "MC-",
+  plateOptional: true,
+  engineOptional: true,
+  syncEndpoint: ""
+};
+
+/**
  * Generates a pseudo-random 6-character alphanumeric unique ID.
  * Converts random float to base-36 string and slices characters 2 to 8.
  * @returns {string} 6-character unique string (e.g., "a8f3x2").
@@ -130,11 +327,15 @@ const today = () => {
 let demoNoticeTimer = null;
 
 /**
- * Displays a non-blocking toast at the bottom of the screen:
- * "Demo only: this action is turned off in the prototype."
+ * Displays a non-blocking toast at the bottom of the screen.
+ * Defaults to "Demo only: this action is turned off in the prototype." when no custom message is passed.
  * Auto-hides after 2.5s; subsequent clicks restart the timer.
+ * @param {string} [msg] - Optional custom notice text.
  */
-function showDemoNotice() {
+function showDemoNotice(msg) {
+  const text = typeof msg === "string" && msg.trim()
+    ? msg.trim()
+    : "Demo only: this action is turned off in the prototype.";
   let el = $("demo-notice");
   if (!el) {
     el = document.createElement("div");
@@ -142,18 +343,28 @@ function showDemoNotice() {
     el.className = "demo-notice";
     el.setAttribute("role", "status");
     el.setAttribute("aria-live", "polite");
-    el.textContent = "Demo only: this action is turned off in the prototype.";
     if (typeof document !== "undefined" && document.body) {
       document.body.appendChild(el);
     }
   }
-  if (el) el.classList.add("show");
+  if (el) {
+    el.textContent = text;
+    el.classList.add("show");
+  }
   if (demoNoticeTimer) {
     clearTimeout(demoNoticeTimer);
   }
   demoNoticeTimer = setTimeout(() => {
     hideDemoNotice();
-  }, 2500);
+  }, 3500);
+}
+
+/**
+ * Displays a single app toast message (auto-dismisses after 3.5s, role="status", aria-live="polite").
+ * @param {string} message - Toast message text.
+ */
+function showAppToast(message) {
+  showDemoNotice(message);
 }
 
 /**
@@ -384,12 +595,173 @@ function resetDemoCancelledJobs() {
    ========================================================== */
 
 /**
- * Initializes the application database.
- * Every page reload, overwrites stored state with a fresh deep copy of DEMO_DATA.
- * Changes made during the session persist to localStorage via save(),
- * but reset cleanly to the demo seed on the next page reload.
- * @returns {Object} Fresh database object.
+ * Applies the one-time Service Status data normalization (DEMO_FIX_VERSION = "svc-1")
+ * to motorcycles (bk), work orders (wo), and transactions.
+ * Ensures the 7 active service jobs and their motorcycles match the authoritative specification table,
+ * assigns sequential recordNo values via nextMotorcycleRecordNo() without reusing numbers,
+ * and replaces legacy model/mechanic names.
+ * @param {Object} db - Database object { cu, bk, wo, transactions }.
  */
+function applySvcDemoDataFix(db) {
+  if (!db || typeof db !== "object") return;
+  if (!Array.isArray(db.cu)) db.cu = [];
+  if (!Array.isArray(db.bk)) db.bk = [];
+  if (!Array.isArray(db.wo)) db.wo = [];
+  if (!Array.isArray(db.transactions)) db.transactions = [];
+
+  const todayStr = today();
+  const usedRecNos = new Set();
+  db.bk.forEach((b) => {
+    if (b && b.recordNo) usedRecNos.add(String(b.recordNo).trim().toUpperCase());
+  });
+
+  const allocRecordNo = (preferredSeq) => {
+    let seq = Math.max(1, Number(preferredSeq) || 1);
+    let candidate = nextMotorcycleRecordNo(seq);
+    while (usedRecNos.has(candidate.toUpperCase())) {
+      seq++;
+      candidate = nextMotorcycleRecordNo(seq);
+    }
+    usedRecNos.add(candidate.toUpperCase());
+    return candidate;
+  };
+
+  // Authoritative table for the 7 active Service Status jobs
+  const specs = [
+    {
+      plate: "GHI-3412", seq: 1, bikeId: "b4", custId: "c4", make: "Suzuki", model: "Raider R150", year: 2021,
+      woId: "w4", st: "In Progress", filter: "progress", badgeText: "IN PROGRESS",
+      mech: "Larpus", assistingMechanic: "", sv: ["s1", "s5"], servicesText: "Change oil, Tune-up", totalVal: 1360
+    },
+    {
+      plate: "JKL-7821", seq: 2, bikeId: "b5", custId: "c5", make: "Honda", model: "ADV 160", year: 2023,
+      woId: "w5", st: "In Progress", filter: "progress", badgeText: "IN PROGRESS",
+      mech: "Larpus", assistingMechanic: "", sv: ["s3"], servicesText: "CVT cleaning", totalVal: 750
+    },
+    {
+      plate: "MNO-9043", seq: 3, bikeId: "b6", custId: "c6", make: "Yamaha", model: "Sniper 150 V2", year: 2020,
+      woId: "w6", st: "In Progress", filter: "progress", badgeText: "IN PROGRESS",
+      mech: "Hiyo", assistingMechanic: "", sv: ["s1", "s2"], servicesText: "Change oil, Valve clearance", totalVal: 1200
+    },
+    {
+      plate: "XYZ-1122", seq: 4, bikeId: "b16", custId: "c11", make: "Honda", model: "XR 150", year: 2022,
+      woId: "w16", st: "Awaiting Parts/Approval", filter: "awaiting", badgeText: "AWAITING PARTS",
+      mech: "Larpus", assistingMechanic: "Hiyo", sv: [], servicesText: "Clutch assembly replacement", totalVal: 4500,
+      items: [{ id: "it-w16-1", name: "Clutch assembly replacement", kind: "labor", qty: 1, price: 4500, src: "shop" }]
+    },
+    {
+      plate: "QWE-5544", seq: 5, bikeId: "b17", custId: "c12", make: "Rusi", model: "TC 150", year: 2021,
+      woId: "w17", st: "Checking", filter: "checking", badgeText: "CHECKING",
+      mech: "Hiyo", assistingMechanic: "", sv: [], servicesText: "Diagnostic scan, Electrical", totalVal: "TBD", isTbd: true
+    },
+    {
+      plate: "DEF-5678", seq: 6, bikeId: "b3", custId: "c3", make: "Honda", model: "Click 125", year: 2020,
+      woId: "w3", st: "Waiting for Mechanic", filter: "waiting", badgeText: "WAITING MECHANIC",
+      mech: "", assistingMechanic: "", sv: ["s5"], servicesText: "Tune-up", totalVal: 610
+    },
+    {
+      plate: "RTY-3321", seq: 7, bikeId: "b18", custId: "c13", make: "Honda", model: "Click 125i", year: 2022,
+      woId: "w18", st: "Waiting for Mechanic", filter: "waiting", badgeText: "WAITING MECHANIC",
+      mech: "", assistingMechanic: "", sv: [], servicesText: "FI Cleaning, Spark Plug", totalVal: 800,
+      items: [
+        { id: "it-w18-1", name: "FI Cleaning", kind: "labor", qty: 1, price: 540, src: "shop" },
+        { id: "it-w18-2", name: "Spark Plug", kind: "part", qty: 1, price: 260, src: "shop" }
+      ]
+    }
+  ];
+
+  specs.forEach((sp) => {
+    const cleanPlate = sp.plate.toUpperCase();
+    let bikeRec = db.bk.find((b) => b && b.plate && b.plate.trim().toUpperCase() === cleanPlate);
+    if (!bikeRec) {
+      bikeRec = {
+        id: sp.bikeId,
+        cid: sp.custId,
+        make: sp.make,
+        model: sp.model,
+        year: sp.year,
+        plate: sp.plate
+      };
+      db.bk.push(bikeRec);
+    } else {
+      bikeRec.make = sp.make;
+      bikeRec.model = sp.model;
+    }
+    if (!bikeRec.recordNo) {
+      bikeRec.recordNo = allocRecordNo(sp.seq);
+    } else {
+      usedRecNos.add(String(bikeRec.recordNo).trim().toUpperCase());
+    }
+
+    let woRec = db.wo.find((w) => w && (w.bid === bikeRec.id || (w.plate && w.plate.trim().toUpperCase() === cleanPlate)) && w.st !== "Completed" && w.st !== "Cancelled");
+    if (!woRec) {
+      woRec = {
+        id: sp.woId,
+        bid: bikeRec.id,
+        mech: sp.mech,
+        assistingMechanic: sp.assistingMechanic,
+        st: sp.st,
+        filter: sp.filter,
+        badgeText: sp.badgeText,
+        sv: [...sp.sv],
+        servicesText: sp.servicesText,
+        totalOverride: sp.totalVal,
+        isTbd: Boolean(sp.isTbd),
+        at: todayStr,
+        note: sp.servicesText,
+        complaints: [sp.servicesText],
+        advances: [],
+        items: sp.items ? JSON.parse(JSON.stringify(sp.items)) : [],
+        extra: []
+      };
+      db.wo.push(woRec);
+    } else {
+      woRec.bid = bikeRec.id;
+      woRec.mech = sp.mech;
+      woRec.assistingMechanic = sp.assistingMechanic;
+      woRec.st = sp.st;
+      woRec.filter = sp.filter;
+      woRec.badgeText = sp.badgeText;
+      if (sp.sv && sp.sv.length) {
+        woRec.sv = [...sp.sv];
+      }
+      woRec.servicesText = sp.servicesText;
+      woRec.totalOverride = sp.totalVal;
+      woRec.isTbd = Boolean(sp.isTbd);
+      if (sp.items && (!Array.isArray(woRec.items) || woRec.items.length === 0)) {
+        woRec.items = JSON.parse(JSON.stringify(sp.items));
+      }
+    }
+
+    // Update any matching transaction records for this plate or work order
+    db.transactions.forEach((t) => {
+      if (!t) return;
+      const tPlate = (t.plate || "").trim().toUpperCase();
+      if (tPlate === cleanPlate || (woRec.id && t.woId === woRec.id)) {
+        t.makeModel = `${sp.make} ${sp.model}`;
+        t.mechanic = sp.mech || "Unassigned";
+        if (typeof sp.totalVal === "number") {
+          t.totalAmount = sp.totalVal;
+          const adv = Number(t.advancePaid) || 0;
+          if (t.paymentStatus !== "Paid") {
+            t.balanceDue = Math.max(0, sp.totalVal - adv);
+          }
+        }
+      }
+    });
+  });
+
+  // Assign sequential recordNo to any remaining motorcycles without one
+  let nextSeq = 8;
+  db.bk.forEach((b) => {
+    if (!b) return;
+    if (!b.recordNo) {
+      b.recordNo = allocRecordNo(nextSeq++);
+    }
+  });
+
+  db._demoFixVersion = DEMO_FIX_VERSION;
+}
 function initDatabase() {
   const seedPt = [
     { id: "p1", sku: "OIL-10W40", name: "Engine oil 10W-40 (1L)", cost: 420 },
@@ -431,32 +803,34 @@ function initDatabase() {
   let savedInspDraftStep = null;
   let savedAudit = null;
   let savedSales = null;
+  let savedSettings = null;
+  let savedFixVersion = null;
   try {
     const rawSaved = typeof localStorage !== "undefined" ? localStorage.getItem("moto1") : null;
     if (rawSaved) {
       const parsed = JSON.parse(rawSaved);
       if (parsed && typeof parsed === "object") {
+        if (Array.isArray(parsed.cu) && parsed.cu.length) cu = parsed.cu;
+        if (Array.isArray(parsed.bk) && parsed.bk.length) bk = parsed.bk;
+        if (Array.isArray(parsed.wo) && parsed.wo.length) wo = parsed.wo;
+        if (Array.isArray(parsed.transactions) && parsed.transactions.length) transactions = parsed.transactions;
+        if (typeof parsed._demoFixVersion === "string") {
+          savedFixVersion = parsed._demoFixVersion;
+        }
         if (Array.isArray(parsed.audit)) {
           savedAudit = parsed.audit;
         }
         if (Array.isArray(parsed.sales)) {
           savedSales = parsed.sales;
         }
+        if (parsed.settings && typeof parsed.settings === "object") {
+          savedSettings = parsed.settings;
+        }
         if (parsed._inspDraft && typeof parsed._inspDraft === "object") {
           savedInspDraft = parsed._inspDraft;
         }
         if (typeof parsed._inspDraftStep === "number") {
           savedInspDraftStep = parsed._inspDraftStep;
-        }
-        if (Array.isArray(parsed.wo) && Array.isArray(wo)) {
-          parsed.wo.forEach((savedWo) => {
-            if (savedWo && savedWo.id && savedWo.inspection) {
-              const targetWo = wo.find((w) => w && w.id === savedWo.id);
-              if (targetWo) {
-                targetWo.inspection = savedWo.inspection;
-              }
-            }
-          });
         }
       }
     }
@@ -471,13 +845,20 @@ function initDatabase() {
     sv: seedSv,
     sales: Array.isArray(savedSales) ? savedSales : [],
     audit: Array.isArray(savedAudit) ? savedAudit : [],
-    commission: {}
+    commission: {},
+    settings: Object.assign({}, DEFAULT_SYSTEM_SETTINGS, savedSettings || {})
   };
   if (savedInspDraft) {
     db._inspDraft = savedInspDraft;
   }
   if (typeof savedInspDraftStep === "number") {
     db._inspDraftStep = savedInspDraftStep;
+  }
+
+  if (savedFixVersion !== DEMO_FIX_VERSION) {
+    applySvcDemoDataFix(db);
+  } else {
+    db._demoFixVersion = DEMO_FIX_VERSION;
   }
 
   try {
@@ -1141,9 +1522,35 @@ function getInitials(name) {
  * @returns {string} SVG markup string.
  */
 /**
+ * Returns the mechanic profile title ("Chief Mechanic" or "Sub-Mechanic") for a mechanic user,
+ * or the role label from ROLES for Admin and System Admin.
+ * @param {Object|string|null} user - User object or role key.
+ * @returns {string} Profile or role display label.
+ */
+function getUserProfileLabel(user) {
+  if (!user) return "";
+  if (typeof user === "string") {
+    const meta = ROLES[user] || { label: user };
+    return (meta && meta.label) || user;
+  }
+  const roleKey = user.activeRole || user.role || "";
+  if (roleKey === "mechanic") {
+    const cleanName = user.name ? user.name.trim() : "";
+    if (cleanName && MECHANIC_PROFILE_TITLES[cleanName]) {
+      return MECHANIC_PROFILE_TITLES[cleanName];
+    }
+    if (user.id && MECHANIC_PROFILE_TITLES[user.id]) {
+      return MECHANIC_PROFILE_TITLES[user.id];
+    }
+  }
+  const meta = ROLES[roleKey] || { label: roleKey };
+  return (meta && meta.label) || roleKey;
+}
+
+/**
  * Formats user role for dropdown lists and switchers.
- * Mechanics show "Mechanic · {name}" to differentiate between accounts.
- * @param {Object} u - User record.
+ * Mechanics show "{Profile Title} · {name}" to differentiate between accounts.
+ * @param {Object|string} u - User record or role key.
  * @returns {string} Formatted label.
  */
 function getUserRoleLabel(u) {
@@ -1152,7 +1559,7 @@ function getUserRoleLabel(u) {
   if (!roleKey) return "";
   const meta = ROLES[roleKey] || { label: roleKey };
   if (roleKey === "mechanic" && typeof u === "object" && u && u.name) {
-    return `${meta.label} · ${u.name}`;
+    return `${getUserProfileLabel(u)} \u00B7 ${u.name}`;
   }
   return (meta && meta.label) || roleKey;
 }
@@ -1734,8 +2141,7 @@ function renderSidebarUser() {
   if (nameEl) nameEl.textContent = shownName;
 
   const roleEl = $("user-role");
-  const roleMeta = ROLES[u.activeRole] || { label: u.activeRole };
-  if (roleEl) roleEl.textContent = roleMeta.label;
+  if (roleEl) roleEl.textContent = getUserProfileLabel(u);
 }
 
 /**
@@ -3145,6 +3551,9 @@ function go(v) {
   if (v === "cat") {
     catFilter = "all";
   }
+  if (v === "sync") {
+    initBackupSyncView();
+  }
   if (["pos", "ql", "bill"].includes(v)) {
     posLastTab = v;
     renderPosSwitcher(v);
@@ -3181,55 +3590,95 @@ function go(v) {
    ========================================================== */
 
 /**
+ * Resolves the title and subtitle for a Service Status or My Jobs card based on usesRecordNoTitles().
+ * @param {Object} job - Work order or card record.
+ * @returns {{ title: string, subtitle: string }}
+ */
+function getSvcCardHeaderText(job) {
+  if (!job || typeof job !== "object") {
+    return { title: "Unregistered", subtitle: "" };
+  }
+  const b = (job.bid && typeof bike === "function") ? bike(job.bid) : null;
+  const rawPlate = ((b && b.plate) || job.plate || "").trim();
+  const hasPlate = Boolean(rawPlate && rawPlate.toUpperCase() !== "NO PLATE");
+  const makeModel = b
+    ? `${b.make || ""} ${b.model || ""}`.trim()
+    : (job.motorcycle || job.makeModel || job.model || "").trim();
+
+  if (usesRecordNoTitles()) {
+    const recNo = getMotorcycleRecordNo(job) || "Unregistered";
+    const platePart = hasPlate ? rawPlate : "No plate";
+    const subtitle = makeModel ? `${makeModel} \u00B7 ${platePart}` : platePart;
+    return { title: recNo, subtitle };
+  }
+
+  return {
+    title: hasPlate ? rawPlate : "No plate",
+    subtitle: makeModel
+  };
+}
+
+/**
+ * Builds HTML for the ASSIGNED value on Service Status and My Jobs cards from getJobAssignees(job).
+ * @param {Object} job - Work order or card record.
+ * @returns {string} HTML string.
+ */
+function renderSvcAssignedHtml(job) {
+  const assignees = getJobAssignees(job);
+  if (!assignees.length) {
+    return `<span class="svc-unassigned">Unassigned</span>`;
+  }
+  return assignees
+    .map((a) => `<span class="svc-assignee-line"><span class="svc-assignee-name">${escHtml(a.name)}</span> <span class="svc-assignee-role">(${escHtml(a.role)})</span></span>`)
+    .join("");
+}
+
+/**
  * Renders a single active repair work order as a square card in the responsive grid.
- * Displays plate number, make/model, status badge, mechanic, services, total, and job card button.
- * Uses safe fallbacks for missing fields to support older saved records.
+ * Displays plate number (or record number for Mechanic), make/model, status badge, ASSIGNED list, services, total, and job card button.
  * @param {Object} o - Work order object.
  * @returns {string} HTML card string.
  */
 function renderRepCard(o) {
   if (!o) return "";
-  const b = o.bid ? bike(o.bid) : null;
-  const plate = b && b.plate ? escHtml(b.plate) : "NO PLATE";
-  const makeModel = b ? `${b.make || ""} ${b.model || ""}`.trim() : "";
+  const hdr = getSvcCardHeaderText(o);
   const svcList = getJobServicesList(o);
-  const fullServices = svcList.length ? svcList.join(", ") : "-";
-  const rawTot = jobTotalOf(o);
-  const totVal = (typeof rawTot === "number" && !isNaN(rawTot)) ? rawTot : (Number(rawTot) || 0);
-  const totFormatted = P(totVal);
-  const mechName = (o.mech && o.mech !== "Unassigned") ? escHtml(o.mech) : "-";
+  const fullServices = o.servicesText || (svcList.length ? svcList.join(", ") : "-");
+  const totFormatted = (o.isTbd || o.totalOverride === "TBD")
+    ? "TBD"
+    : P(typeof o.totalOverride === "number" ? o.totalOverride : (Number(jobTotalOf(o)) || 0));
 
   return `
-    <div class="rep-card" id="rep-card-${o.id}">
+    <div class="rep-card svc-card" id="rep-card-${o.id}">
       <div class="rep-card-header">
         <div class="rep-card-plate-wrap">
-          <b class="rep-card-plate">${plate}</b>
-          ${makeModel ? `<div class="rep-card-sub">${escHtml(makeModel)}</div>` : ""}
+          <b class="rep-card-plate svc-card-title">${escHtml(hdr.title)}</b>
+          ${hdr.subtitle ? `<div class="rep-card-sub svc-card-sub">${escHtml(hdr.subtitle)}</div>` : ""}
         </div>
         <div class="rep-card-badge">${badge(o.st)}</div>
       </div>
       <div class="rep-card-divider"></div>
       <div class="rep-card-body">
-        <div class="rep-card-row">
-          <span class="rep-card-label">MARKED BY</span>
-          <span class="rep-card-val">${mechName}</span>
+        <div class="rep-card-row svc-assigned-row">
+          <span class="rep-card-label svc-assigned-label">${escHtml(ASSIGNED_LABEL)}</span>
+          <span class="rep-card-val svc-assigned-val">${renderSvcAssignedHtml(o)}</span>
         </div>
-        <div class="rep-card-row">
+        <div class="rep-card-row svc-row">
           <span class="rep-card-label">SERVICES</span>
           <span class="rep-card-val rep-card-services" title="${escHtml(fullServices)}">${escHtml(fullServices)}</span>
         </div>
-        <div class="rep-card-row">
+        <div class="rep-card-row svc-row">
           <span class="rep-card-label">TOTAL</span>
-          <b class="rep-card-val rep-card-total" id="ar-card-total-${o.id}">${totFormatted}</b>
+          <b class="rep-card-val rep-card-total" id="ar-card-total-${o.id}">${escHtml(totFormatted)}</b>
         </div>
       </div>
       <button
         type="button"
-        class="btn g rep-card-btn"
+        class="btn g rep-card-btn svc-job-card-btn"
         onclick="openInspModal('${o.id}')"
-        aria-label="Open job card for ${plate}"
+        aria-label="Open job card for ${escHtml(hdr.title)}"
       >
-        Job card
+        Job card \u2192
       </button>
     </div>
   `;
@@ -3801,31 +4250,91 @@ function getRecentQuickFixHtml() {
 }
 
 /**
- * Static repair cards for the Mechanic Dashboard ("My Jobs" card).
- * Display-only records; does not read/write stored jobs or ST statuses.
+ * Resolves the 7 active Service Status job records from shared D.wo and D.bk records in fixed display order.
+ * @returns {Array<Object>} Enriched active job records.
+ */
+function getActiveServiceJobs() {
+  const wos = (typeof D !== "undefined" && D && Array.isArray(D.wo)) ? D.wo : [];
+  const bks = (typeof D !== "undefined" && D && Array.isArray(D.bk)) ? D.bk : [];
+
+  return ACTIVE_SERVICE_PLATES.map((plate) => {
+    const clean = plate.toUpperCase();
+    const b = bks.find((x) => x && x.plate && x.plate.trim().toUpperCase() === clean) || null;
+    const o = wos.find((w) => w && ((b && w.bid === b.id) || (w.plate && w.plate.trim().toUpperCase() === clean)) && w.st !== "Completed" && w.st !== "Cancelled") || null;
+    const fallback = REP_STATIC_CARDS.find((c) => c.plate === plate) || {};
+
+    const makeModel = b ? `${b.make || ""} ${b.model || ""}`.trim() : (fallback.motorcycle || "");
+    const st = (o && o.st) || fallback.st || "In Progress";
+    const filter = (o && o.filter) || fallback.filter || (
+      st === "Awaiting Parts/Approval" ? "awaiting" :
+      st === "Waiting for Mechanic" ? "waiting" :
+      st === "Checking" ? "checking" : "progress"
+    );
+    const badgeText = (o && o.badgeText) || fallback.badgeText || (
+      filter === "awaiting" ? "AWAITING PARTS" :
+      filter === "waiting" ? "WAITING MECHANIC" :
+      filter === "checking" ? "CHECKING" : "IN PROGRESS"
+    );
+    const svcList = o ? getJobServicesList(o) : [];
+    const services = (o && o.servicesText) || (svcList.length ? svcList.join(", ") : "") || fallback.services || "\u2014";
+    let totalStr = fallback.total || "TBD";
+    if (o) {
+      if (o.isTbd || o.totalOverride === "TBD") {
+        totalStr = "TBD";
+      } else if (typeof o.totalOverride === "number") {
+        totalStr = P(o.totalOverride);
+      } else {
+        const calc = Number(jobTotalOf(o)) || 0;
+        totalStr = calc > 0 ? P(calc) : totalStr;
+      }
+    }
+
+    return {
+      id: (o && o.id) || fallback.id || "",
+      bid: (b && b.id) || (o && o.bid) || "",
+      plate: (b && b.plate) || plate,
+      recordNo: (b && b.recordNo) || getMotorcycleRecordNo(plate),
+      motorcycle: makeModel,
+      st,
+      filter,
+      group: filter === "waiting" ? "waiting" : "progress",
+      badgeText,
+      mech: o ? (o.mech || "") : (fallback.mech || ""),
+      assistingMechanic: o && Object.prototype.hasOwnProperty.call(o, "assistingMechanic")
+        ? o.assistingMechanic
+        : (fallback.assistingMechanic || ""),
+      services,
+      total: totalStr
+    };
+  });
+}
+
+/**
+ * Static repair cards fallback for the Mechanic Dashboard ("My Jobs" card).
  */
 const MECHANIC_STATIC_JOBS = [
-  { plate: "GHI-3412", motorcycle: "Suzuki Raider R150", group: "progress", badgeText: "IN PROGRESS", services: "Change oil, Tune-up", total: "₱1,360" },
-  { plate: "JKL-7821", motorcycle: "Honda ADV 160", group: "progress", badgeText: "IN PROGRESS", services: "CVT cleaning", total: "₱750" },
-  { plate: "DEF-5678", motorcycle: "Yamaha NMAX 155", group: "waiting", badgeText: "WAITING MECHANIC", services: "Periodic Maintenance", total: "₱950" },
-  { plate: "RTY-3321", motorcycle: "Honda Click 125i", group: "waiting", badgeText: "WAITING MECHANIC", services: "FI Cleaning, Spark Plug", total: "₱800" }
+  { id: "w4", plate: "GHI-3412", motorcycle: "Suzuki Raider R150", group: "progress", filter: "progress", badgeText: "IN PROGRESS", mech: "Larpus", assistingMechanic: "", services: "Change oil, Tune-up", total: "\u20B11,360" },
+  { id: "w5", plate: "JKL-7821", motorcycle: "Honda ADV 160", group: "progress", filter: "progress", badgeText: "IN PROGRESS", mech: "Larpus", assistingMechanic: "", services: "CVT cleaning", total: "\u20B1750" },
+  { id: "w3", plate: "DEF-5678", motorcycle: "Honda Click 125", group: "waiting", filter: "waiting", badgeText: "WAITING MECHANIC", mech: "", assistingMechanic: "", services: "Tune-up", total: "\u20B1610" },
+  { id: "w18", plate: "RTY-3321", motorcycle: "Honda Click 125i", group: "waiting", filter: "waiting", badgeText: "WAITING MECHANIC", mech: "", assistingMechanic: "", services: "FI Cleaning, Spark Plug", total: "\u20B1800" }
 ];
 
 /**
- * Builds HTML string for a static repair card on the Mechanic Dashboard.
- * Non-clickable plain element. MARKED BY is logged-in mechanic's name for progress cards, "—" for waiting cards.
- * @param {Object} job - Static job record.
- * @param {string} mechDisplayName - Logged-in mechanic display name.
+ * Builds HTML string for a repair card on the Mechanic Dashboard ("My Jobs").
+ * Uses shared getSvcCardHeaderText(job), ASSIGNED_LABEL, and renderSvcAssignedHtml(job).
+ * @param {Object} job - Job record.
  * @returns {string} HTML card string.
  */
-function renderMechanicJobCard(job, mechDisplayName) {
-  const markedBy = job.group === "progress" ? (mechDisplayName || "Mechanic") : "—";
+function renderMechanicJobCard(job) {
+  const hdr = getSvcCardHeaderText(job);
+  const groupCls = job.filter === "waiting" || job.group === "waiting" ? "waiting" : "progress";
+
   return `
-    <div class="rep-card mech-job-card ${job.group}">
+    <div class="rep-card mech-job-card svc-card ${groupCls}">
       <div class="rep-card-header">
         <div class="rep-card-plate-wrap">
-          <b class="rep-card-plate">${escHtml(job.plate)}</b>
-          <div class="rep-card-sub">${escHtml(job.motorcycle)}</div>
+          <b class="rep-card-plate svc-card-title">${escHtml(hdr.title)}</b>
+          <div class="rep-card-sub svc-card-sub">${escHtml(hdr.subtitle)}</div>
         </div>
         <div class="rep-card-badge">
           <span class="bd">${escHtml(job.badgeText)}</span>
@@ -3833,15 +4342,15 @@ function renderMechanicJobCard(job, mechDisplayName) {
       </div>
       <div class="rep-card-divider"></div>
       <div class="rep-card-body">
-        <div class="rep-card-row">
-          <span class="rep-card-label">MARKED BY</span>
-          <span class="rep-card-val">${escHtml(markedBy)}</span>
+        <div class="rep-card-row svc-assigned-row">
+          <span class="rep-card-label svc-assigned-label">${escHtml(ASSIGNED_LABEL)}</span>
+          <span class="rep-card-val svc-assigned-val">${renderSvcAssignedHtml(job)}</span>
         </div>
-        <div class="rep-card-row">
+        <div class="rep-card-row svc-row">
           <span class="rep-card-label">SERVICES</span>
           <span class="rep-card-val rep-card-services" title="${escHtml(job.services)}">${escHtml(job.services)}</span>
         </div>
-        <div class="rep-card-row">
+        <div class="rep-card-row svc-row">
           <span class="rep-card-label">TOTAL</span>
           <b class="rep-card-val rep-card-total">${escHtml(job.total)}</b>
         </div>
@@ -3865,7 +4374,7 @@ function renderMechanicJobCard(job, mechDisplayName) {
  * @returns {string} HTML string.
  */
 function getDashStatCardsHtml(actCount, pendingCount, dnCount, revData = null, options = {}) {
-  const { showRevenue = true } = options;
+  const { showRevenue = true, actDesc = "In progress" } = options;
   const stat = (i, bg, l, n, t) =>
     `<div class="card st"><div class="ic" style="background:${bg}">${i}</div><div><small>${l}</small><b>${n}</b>${t}</div></div>`;
 
@@ -3873,7 +4382,7 @@ function getDashStatCardsHtml(actCount, pendingCount, dnCount, revData = null, o
     return `
       <!-- KPI Row (3 columns on wide desktop, 2 on tablet, 1 on mobile) -->
       <div class="stats mdash-stats">
-        ${stat(LINE_ICONS.rep, "", "Service Status", actCount, "In progress")}
+        ${stat(LINE_ICONS.rep, "", "Service Status", actCount, actDesc)}
         ${stat(ICONS.money, "", "PENDING PAYMENTS", pendingCount, "Ready for pickup")}
         ${stat(ICONS.checkCircle, "", "TODAY’S SERVICES", dnCount, "Jobs finished")}
       </div>
@@ -3993,13 +4502,14 @@ function dashMechanic() {
   // Services finished today: work orders with done date matching today
   const dn = countableWos.filter((o) => (o.done || "").slice(0, 10) == today());
 
-  const unassignedCount = Array.isArray(REP_STATIC_CARDS)
-    ? REP_STATIC_CARDS.filter((c) => c.filter === "waiting" || c.markedBy === "—").length
-    : countableWos.filter((o) => o.st !== "Completed" && o.st !== "Cancelled" && o.st !== "Ready for Pickup" && (!o.mech || o.mech === "Unassigned" || o.mech.trim() === "")).length;
-
-  const awaitingCount = Array.isArray(REP_STATIC_CARDS)
-    ? REP_STATIC_CARDS.filter((c) => c.filter === "awaiting").length
-    : countableWos.filter((o) => o.st === "Awaiting Parts/Approval" && !o.cancel).length;
+  const activeJobs = getActiveServiceJobs();
+  const unassignedCount = activeJobs.filter((j) => getJobAssignees(j).length === 0).length;
+  const awaitingCount = activeJobs.filter((j) => j.filter === "awaiting").length;
+  const myAssignedJobs = activeJobs.filter((j) =>
+    getJobAssignees(j).some((a) => a.name.toLowerCase() === mechName.toLowerCase())
+  );
+  const waitingJobs = activeJobs.filter((j) => getJobAssignees(j).length === 0);
+  const myAssignedCount = myAssignedJobs.length;
 
   const d = new Date().toLocaleDateString("en-US", {
     weekday: "long",
@@ -4017,14 +4527,14 @@ function dashMechanic() {
       <span class="pill">● Saved on this device</span>
     </div>
 
-    ${getDashStatCardsHtml(act.length, pendingPaymentJobs.length, dn.length, null, { showRevenue: false })}
+    ${getDashStatCardsHtml(myAssignedCount, pendingPaymentJobs.length, dn.length, null, { showRevenue: false, actDesc: "Assigned to me" })}
 
     ${getDashQuickActionsHtml(unassignedCount, awaitingCount, { isMechanic: true })}
 
     <div style="display:flex;flex-direction:column;gap:20px">
       <!-- My Jobs Card -->
       <div class="card">
-        <div class="hd" style="display:flex;align-items:center;gap:6px">
+        <div class="hd mech-my-jobs-hd">
           <span style="display:inline-flex;align-items:center">${LINE_ICONS.rep}</span>
           <h2 style="font-size:16px;font-weight:700;margin:0">My Jobs</h2>
         </div>
@@ -4036,7 +4546,7 @@ function dashMechanic() {
             </div>
             <div class="mech-section-divider"></div>
             <div class="mech-jobs-grid">
-              ${MECHANIC_STATIC_JOBS.filter((j) => j.group === "progress").map((j) => renderMechanicJobCard(j, mechName)).join("")}
+              ${myAssignedJobs.map((j) => renderMechanicJobCard(j)).join("")}
             </div>
           </section>
           <section class="mech-section" aria-labelledby="mech-heading-waiting">
@@ -4046,7 +4556,7 @@ function dashMechanic() {
             </div>
             <div class="mech-section-divider"></div>
             <div class="mech-jobs-grid">
-              ${MECHANIC_STATIC_JOBS.filter((j) => j.group === "waiting").map((j) => renderMechanicJobCard(j, mechName)).join("")}
+              ${waitingJobs.map((j) => renderMechanicJobCard(j)).join("")}
             </div>
           </section>
         </div>
@@ -4691,13 +5201,13 @@ const REP_STATUS_CHIPS = [
  * Plain display-only data; does not read/write stored jobs or ST statuses.
  */
 const REP_STATIC_CARDS = [
-  { plate: "GHI-3412", motorcycle: "Suzuki Raider R150", filter: "progress", badgeText: "IN PROGRESS", markedBy: "Hiyo", services: "Change oil, Tune-up", total: "₱1,360" },
-  { plate: "JKL-7821", motorcycle: "Honda ADV 160", filter: "progress", badgeText: "IN PROGRESS", markedBy: "Larpus", services: "CVT cleaning", total: "₱750" },
-  { plate: "MNO-9043", motorcycle: "Yamaha Sniper 150 V2", filter: "progress", badgeText: "IN PROGRESS", markedBy: "Hiyo", services: "Change oil, Valve clearance", total: "₱1,200" },
-  { plate: "XYZ-1122", motorcycle: "Kawasaki Ninja 400", filter: "awaiting", badgeText: "AWAITING PARTS", markedBy: "Alex F.", services: "Clutch assembly replacement", total: "₱4,500" },
-  { plate: "QWE-5544", motorcycle: "Vespa Primavera 150", filter: "checking", badgeText: "CHECKING", markedBy: "Ben M.", services: "Diagnostic scan, Electrical", total: "TBD" },
-  { plate: "DEF-5678", motorcycle: "Yamaha NMAX 155", filter: "waiting", badgeText: "WAITING MECHANIC", markedBy: "—", services: "Periodic Maintenance", total: "₱950" },
-  { plate: "RTY-3321", motorcycle: "Honda Click 125i", filter: "waiting", badgeText: "WAITING MECHANIC", markedBy: "—", services: "FI Cleaning, Spark Plug", total: "₱800" },
+  { id: "w4", plate: "GHI-3412", motorcycle: "Suzuki Raider R150", st: "In Progress", filter: "progress", badgeText: "IN PROGRESS", mech: "Larpus", assistingMechanic: "", services: "Change oil, Tune-up", total: "\u20B11,360" },
+  { id: "w5", plate: "JKL-7821", motorcycle: "Honda ADV 160", st: "In Progress", filter: "progress", badgeText: "IN PROGRESS", mech: "Larpus", assistingMechanic: "", services: "CVT cleaning", total: "\u20B1750" },
+  { id: "w6", plate: "MNO-9043", motorcycle: "Yamaha Sniper 150 V2", st: "In Progress", filter: "progress", badgeText: "IN PROGRESS", mech: "Hiyo", assistingMechanic: "", services: "Change oil, Valve clearance", total: "\u20B11,200" },
+  { id: "w16", plate: "XYZ-1122", motorcycle: "Honda XR 150", st: "Awaiting Parts/Approval", filter: "awaiting", badgeText: "AWAITING PARTS", mech: "Larpus", assistingMechanic: "Hiyo", services: "Clutch assembly replacement", total: "\u20B14,500" },
+  { id: "w17", plate: "QWE-5544", motorcycle: "Rusi TC 150", st: "Checking", filter: "checking", badgeText: "CHECKING", mech: "Hiyo", assistingMechanic: "", services: "Diagnostic scan, Electrical", total: "TBD" },
+  { id: "w3", plate: "DEF-5678", motorcycle: "Honda Click 125", st: "Waiting for Mechanic", filter: "waiting", badgeText: "WAITING MECHANIC", mech: "", assistingMechanic: "", services: "Tune-up", total: "\u20B1610" },
+  { id: "w18", plate: "RTY-3321", motorcycle: "Honda Click 125i", st: "Waiting for Mechanic", filter: "waiting", badgeText: "WAITING MECHANIC", mech: "", assistingMechanic: "", services: "FI Cleaning, Spark Plug", total: "\u20B1800" }
 ];
 
 /**
@@ -4725,20 +5235,23 @@ function getRepFilterChipsHtml() {
 }
 
 /**
- * Builds HTML string for the static repair cards matching current filter.
+ * Builds HTML string for the Service Status repair cards matching current filter from shared job records.
  * @returns {string} HTML string of cards.
  */
 function getRepCardsHtml() {
+  const allJobs = getActiveServiceJobs();
   const cards = repStatusFilter === "all"
-    ? REP_STATIC_CARDS
-    : REP_STATIC_CARDS.filter((item) => item.filter === repStatusFilter);
+    ? allJobs
+    : allJobs.filter((item) => item.filter === repStatusFilter);
 
-  return cards.map((item) => `
-    <div class="rep-card rep-static-card">
+  return cards.map((item) => {
+    const hdr = getSvcCardHeaderText(item);
+    return `
+    <div class="rep-card rep-static-card svc-card">
       <div class="rep-card-header">
         <div class="rep-card-plate-wrap">
-          <b class="rep-card-plate">${escHtml(item.plate)}</b>
-          <div class="rep-card-sub">${escHtml(item.motorcycle)}</div>
+          <b class="rep-card-plate svc-card-title">${escHtml(hdr.title)}</b>
+          <div class="rep-card-sub svc-card-sub">${escHtml(hdr.subtitle)}</div>
         </div>
         <div class="rep-card-badge">
           <span class="bd">${escHtml(item.badgeText)}</span>
@@ -4746,22 +5259,28 @@ function getRepCardsHtml() {
       </div>
       <div class="rep-card-divider"></div>
       <div class="rep-card-body">
-        <div class="rep-card-row">
-          <span class="rep-card-label">MARKED BY</span>
-          <span class="rep-card-val">${escHtml(item.markedBy)}</span>
+        <div class="rep-card-row svc-assigned-row">
+          <span class="rep-card-label svc-assigned-label">${escHtml(ASSIGNED_LABEL)}</span>
+          <span class="rep-card-val svc-assigned-val">${renderSvcAssignedHtml(item)}</span>
         </div>
-        <div class="rep-card-row">
+        <div class="rep-card-row svc-row">
           <span class="rep-card-label">SERVICES</span>
           <span class="rep-card-val rep-card-services" title="${escHtml(item.services)}">${escHtml(item.services)}</span>
         </div>
-        <div class="rep-card-row">
+        <div class="rep-card-row svc-row">
           <span class="rep-card-label">TOTAL</span>
           <b class="rep-card-val rep-card-total">${escHtml(item.total)}</b>
         </div>
       </div>
-      <div class="rep-card-pill">Job card &rarr;</div>
+      <button
+        type="button"
+        class="btn g rep-card-btn svc-job-card-btn"
+        onclick="openInspModal('${escHtml(item.id)}')"
+        aria-label="Open job card for ${escHtml(hdr.title)}"
+      >Job card \u2192</button>
     </div>
-  `).join("");
+  `;
+  }).join("");
 }
 
 /**
@@ -5296,6 +5815,1029 @@ function dashSystemAdmin() {
 }
 
 /**
+ * Returns the stored System Settings object merged with DEFAULT_SYSTEM_SETTINGS.
+ * @returns {Object} System settings object.
+ */
+function getSystemSettings() {
+  if (!D || typeof D !== "object") {
+    return Object.assign({}, DEFAULT_SYSTEM_SETTINGS);
+  }
+  if (!D.settings || typeof D.settings !== "object") {
+    D.settings = Object.assign({}, DEFAULT_SYSTEM_SETTINGS);
+  } else {
+    D.settings = Object.assign({}, DEFAULT_SYSTEM_SETTINGS, D.settings);
+  }
+  return D.settings;
+}
+
+/**
+ * Live-updates the Format Preview badge as the Record Number Prefix input is typed.
+ * @param {string} val - Current prefix input value.
+ */
+function onSetPrefixInput(val) {
+  const el = $("set-format-preview");
+  if (el) {
+    el.textContent = nextMotorcycleRecordNo(1, typeof val === "string" ? val : "");
+  }
+}
+
+/**
+ * Toggles an accessible button switch (role="switch") and its Optional / Required label text.
+ * @param {string} id - Switch button element ID.
+ */
+function toggleSetSwitch(id) {
+  const btn = $(id);
+  if (!btn) return;
+  const next = btn.getAttribute("aria-checked") !== "true";
+  btn.setAttribute("aria-checked", next ? "true" : "false");
+  const txt = $(`${id}-text`);
+  if (txt) {
+    txt.textContent = next ? "Optional" : "Required";
+  }
+}
+
+/**
+ * Handles Space and Enter keys on an accessible button switch (role="switch").
+ * @param {KeyboardEvent} e - Keydown event.
+ * @param {string} id - Switch button element ID.
+ */
+function handleSetSwitchKeydown(e, id) {
+  if (!e) return;
+  if (e.key === " " || e.key === "Spacebar" || e.key === "Enter") {
+    e.preventDefault();
+    toggleSetSwitch(id);
+  }
+}
+
+/**
+ * Saves the trimmed values of all System Settings inputs and both switches into D.settings ("moto1")
+ * and shows the "Settings saved" toast without writing audit entries.
+ */
+function saveSystemSettings() {
+  const s = getSystemSettings();
+  const readTrimmed = (id, fallback) => {
+    const el = $(id);
+    return el && typeof el.value === "string" ? el.value.trim() : fallback;
+  };
+  const readSwitch = (id, fallback) => {
+    const el = $(id);
+    return el ? el.getAttribute("aria-checked") === "true" : fallback;
+  };
+
+  s.shopName = readTrimmed("set-shop-name", s.shopName);
+  s.shopAddress = readTrimmed("set-shop-address", s.shopAddress);
+  s.operatingSince = readTrimmed("set-operating-since", s.operatingSince);
+  s.contactInfo = readTrimmed("set-contact-info", s.contactInfo);
+  s.recordPrefix = readTrimmed("set-record-prefix", s.recordPrefix);
+  s.plateOptional = readSwitch("set-plate-req", s.plateOptional);
+  s.engineOptional = readSwitch("set-engine-req", s.engineOptional);
+  s.syncEndpoint = readTrimmed("set-sync-endpoint", s.syncEndpoint);
+
+  D.settings = Object.assign({}, DEFAULT_SYSTEM_SETTINGS, s);
+  save();
+  onSetPrefixInput(D.settings.recordPrefix);
+  showAppToast("Settings saved");
+}
+
+/**
+ * Builds a white card with a standard header band for the System Settings 2-column grid.
+ * @param {string} title - Card heading text.
+ * @param {string} bodyHtml - Inner HTML content for the card body.
+ * @returns {string} HTML string.
+ */
+function renderSettingsCard(title, bodyHtml) {
+  return `
+    <section class="card set-card">
+      <div class="hd">
+        <h2 class="set-card-title">${escHtml(title)}</h2>
+      </div>
+      <div class="set-card-body">
+        ${bodyHtml}
+      </div>
+    </section>
+  `;
+}
+
+/**
+ * Builds a labeled 44px text input field (with optional placeholder, helper text, and oninput handler) for System Settings.
+ * @param {string} id - Unique input element ID.
+ * @param {string} labelText - Field label text.
+ * @param {string} value - Current input value.
+ * @param {string|Object} [opts=""] - Optional helper string or options object { helperText, placeholder, type, onInput }.
+ * @returns {string} HTML string.
+ */
+function renderSettingsField(id, labelText, value, opts = "") {
+  const cfg = typeof opts === "string" ? { helperText: opts } : (opts || {});
+  const helperText = cfg.helperText || "";
+  const placeholder = cfg.placeholder || "";
+  const type = cfg.type || "text";
+  const onInput = cfg.onInput || "";
+  return `
+    <div class="set-field">
+      <label class="set-label" for="${escHtml(id)}">${escHtml(labelText)}</label>
+      <input
+        type="${escHtml(type)}"
+        id="${escHtml(id)}"
+        class="set-input"
+        value="${escHtml(value)}"
+        ${placeholder ? `placeholder="${escHtml(placeholder)}"` : ""}
+        ${onInput ? `oninput="${onInput}"` : ""}
+      >
+      ${helperText ? `<div class="set-helper">${escHtml(helperText)}</div>` : ""}
+    </div>
+  `;
+}
+
+/**
+ * Builds an accessible button switch row (role="switch", aria-checked, Space/Enter keyboard support).
+ * @param {string} id - Unique switch button ID.
+ * @param {string} labelText - Row label text.
+ * @param {boolean} [isChecked=true] - Initial ON/OFF state (ON = Optional, OFF = Required).
+ * @returns {string} HTML string.
+ */
+function renderSettingsSwitchRow(id, labelText, isChecked = true) {
+  const checked = Boolean(isChecked);
+  const labelId = `${id}-label`;
+  return `
+    <div class="set-switch-row">
+      <span id="${escHtml(labelId)}" class="set-switch-label" onclick="toggleSetSwitch('${escHtml(id)}')">${escHtml(labelText)}</span>
+      <div class="set-switch-ctrl">
+        <button
+          type="button"
+          role="switch"
+          id="${escHtml(id)}"
+          class="set-switch-btn"
+          aria-checked="${checked ? "true" : "false"}"
+          aria-labelledby="${escHtml(labelId)}"
+          onclick="toggleSetSwitch('${escHtml(id)}')"
+          onkeydown="handleSetSwitchKeydown(event, '${escHtml(id)}')"
+        >
+          <span class="set-switch-thumb" aria-hidden="true"></span>
+        </button>
+        <span id="${escHtml(id)}-text" class="set-switch-state">${checked ? "Optional" : "Required"}</span>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Builds a read-only locked info row with a lock icon for System Settings.
+ * @param {string} labelText - Left label text.
+ * @param {string} valueText - Right value text.
+ * @returns {string} HTML string.
+ */
+function renderSettingsLockedRow(labelText, valueText) {
+  return `
+    <div class="set-lock-row">
+      <span class="set-lock-left">
+        <span class="set-lock-icon" aria-hidden="true">${ICONS.lock}</span>
+        <span class="set-lock-name">${escHtml(labelText)}</span>
+      </span>
+      <span class="set-lock-val">${escHtml(valueText)}</span>
+    </div>
+  `;
+}
+
+/**
+ * Renders the System Settings view (System Admin only) from D.settings.
+ * @returns {string} HTML string.
+ */
+function getSettingsViewHtml() {
+  const s = getSystemSettings();
+  const infoIcon = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="12" y1="16" x2="12" y2="12"></line><line x1="12" y1="8" x2="12.01" y2="8"></line></svg>`;
+
+  const cardShop = renderSettingsCard("Shop Profile", `
+    ${renderSettingsField("set-shop-name", "Shop Name", s.shopName)}
+    ${renderSettingsField("set-shop-address", "Shop Address", s.shopAddress)}
+    ${renderSettingsField("set-operating-since", "Operating Since", s.operatingSince)}
+    ${renderSettingsField("set-contact-info", "Contact Information", s.contactInfo, { placeholder: "0917 000 0000", helperText: "Shown on reports and on printed or digital receipts." })}
+  `);
+
+  const cardRecord = renderSettingsCard("Motorcycle Record & Identifier Rules", `
+    ${renderSettingsField("set-record-prefix", "Record Number Prefix", s.recordPrefix, { onInput: "onSetPrefixInput(this.value)" })}
+    <div class="set-field">
+      <div class="set-label">Format Preview</div>
+      <div><span id="set-format-preview" class="bd set-static-bd">${escHtml(nextMotorcycleRecordNo(1, s.recordPrefix))}</span></div>
+    </div>
+    <div class="set-switch-group">
+      ${renderSettingsSwitchRow("set-plate-req", "Plate Number Requirement", s.plateOptional)}
+      ${renderSettingsSwitchRow("set-engine-req", "Engine Number Requirement", s.engineOptional)}
+    </div>
+    <div class="set-helper">Plate and engine numbers remain optional during intake; each unit is tracked primarily by its generated motorcycle record number.</div>
+  `);
+
+  const cardCategories = renderSettingsCard("Service Categories & Item Rules", `
+    <div class="set-field">
+      <div class="set-label">Active Service Categories</div>
+      <div class="set-pill-list">
+        ${SERVICE_CATEGORIES.map((c) => `<span class="bd set-cat-pill">${escHtml(c)}</span>`).join("")}
+      </div>
+    </div>
+    <div class="set-field">
+      <div class="set-label">Catalog Item Rules</div>
+      <div class="set-lock-list">
+        ${renderSettingsLockedRow("Labor/Service", "No quantity required")}
+        ${renderSettingsLockedRow("Part/Fluid", "Basic quantity tracking enabled (physical items and consumables)")}
+      </div>
+    </div>
+    <div class="set-field">
+      <div class="set-label">Diagnostic Reference Setting</div>
+      <div class="set-status-box">
+        <div class="set-status-main">Manual DTC Entry Enabled (ELM327)</div>
+        <div class="set-helper">Manual logging only \u2014 direct scanner connection and automated fault diagnosis are disabled.</div>
+      </div>
+    </div>
+  `);
+
+  const cardServer = renderSettingsCard("Local Server & Remote Access", `
+    <div class="set-field">
+      <div class="set-label">Local Environment Status</div>
+      <div class="set-env-row">
+        <span class="set-status-main">Laravel Backend \u00B7 PostgreSQL Local Database</span>
+        <span class="bd active set-static-bd">Local Network Active</span>
+      </div>
+    </div>
+    ${renderSettingsField("set-sync-endpoint", "Remote Sync Endpoint", s.syncEndpoint, { placeholder: "https://sync.example.com" })}
+    <div class="set-field">
+      <div class="set-label">Remote Access Policy</div>
+      <div>
+        <span class="bd set-static-bd set-lock-badge">
+          <span class="set-lock-icon" aria-hidden="true">${ICONS.lock}</span>
+          <span>Read-Only Viewing for Synchronized Records</span>
+        </span>
+      </div>
+    </div>
+    <div class="set-field">
+      <div class="set-label">Fallback Notice</div>
+      <div class="set-info-box" role="note">
+        <span class="set-info-icon" aria-hidden="true">${infoIcon}</span>
+        <span>System operation depends on local server and network availability; if unavailable, temporarily record transactions in the shop's manual logbook until restored.</span>
+      </div>
+    </div>
+  `);
+
+  return `
+    <div class="card top set-top-card">
+      <div>
+        <h1>System Settings</h1>
+        <p>System-level configuration and settings.</p>
+      </div>
+      <button type="button" id="set-save-btn" class="btn set-save-btn" onclick="saveSystemSettings()">Save Changes</button>
+    </div>
+    <div class="set-grid">
+      ${cardShop}
+      ${cardRecord}
+      ${cardCategories}
+      ${cardServer}
+    </div>
+  `;
+}
+
+/* ==========================================================
+   BACKUP & SYNC (SYSTEM ADMIN ONLY - IN-MEMORY DEMO STATE)
+   ========================================================== */
+
+/**
+ * Formats a Date into "Nov 20, 2026 · 8:00 AM" in local time (12-hour, no leading zero on the hour).
+ * @param {Date|string|number} date - Date instance or timestamp.
+ * @returns {string} Formatted local date and time string.
+ */
+function formatStamp(date) {
+  const d = date instanceof Date ? date : new Date(date);
+  if (isNaN(d.getTime())) return "\u2014";
+  const months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const mon = months[d.getMonth()];
+  const day = d.getDate();
+  const yr = d.getFullYear();
+  let hr = d.getHours();
+  const min = d.getMinutes();
+  const ampm = hr >= 12 ? "PM" : "AM";
+  hr = hr % 12;
+  if (hr === 0) hr = 12;
+  const minStr = min < 10 ? "0" + min : String(min);
+  return `${mon} ${day}, ${yr} \u00B7 ${hr}:${minStr} ${ampm}`;
+}
+
+/**
+ * Safely runs the app's icon initialization after renders when available.
+ */
+function initAppIcons() {
+  if (typeof window !== "undefined" && window.lucide && typeof window.lucide.createIcons === "function") {
+    try {
+      window.lucide.createIcons();
+    } catch (e) {}
+  }
+}
+
+/**
+ * Seed records for the unsynchronized local queue on Backup & Sync.
+ */
+const BS_SEED_QUEUE = [
+  { id: "TXN-1042", module: "Service Transaction", summary: "MC-0014 \u00B7 Brake shoe replacement", localStatus: "Available Locally", syncStatus: "Pending" },
+  { id: "PAY-0881", module: "Payment", summary: "TXN-1042 \u00B7 \u20B1430 full payment", localStatus: "Available Locally", syncStatus: "Pending" },
+  { id: "MC-0015", module: "Motorcycle", summary: "Rusi TC 150 (New unit)", localStatus: "Available Locally", syncStatus: "Interrupted" },
+  { id: "JO-0021", module: "Job Order", summary: "MC-0012 \u00B7 Tune-up and oil change", localStatus: "Available Locally", syncStatus: "Pending" }
+];
+
+/**
+ * Seed records for synchronization transfer logs on Backup & Sync.
+ */
+const BS_SEED_LOGS = [
+  { id: "bs-log-1", when: new Date(2026, 10, 20, 11, 30), sent: 12, total: 12, dupes: 0, result: "Successful Transfer" },
+  { id: "bs-log-2", when: new Date(2026, 10, 20, 10, 15), sent: 3, total: 6, dupes: 0, result: "Interrupted Transfer" },
+  { id: "bs-log-3", when: new Date(2026, 10, 20, 9, 0), sent: 8, total: 8, dupes: 2, result: "Duplicate Prevented" }
+];
+
+/**
+ * Seed records for saved local database backups on Backup & Sync.
+ */
+const BS_SEED_BACKUPS = [
+  { id: "bs-bk-1", file: "motocare_2026-11-20_0800.sql", when: new Date(2026, 10, 20, 8, 0), size: "12.4 MB", type: "Scheduled" },
+  { id: "bs-bk-2", file: "motocare_2026-11-19_1800.sql", when: new Date(2026, 10, 19, 18, 0), size: "12.1 MB", type: "Manual" }
+];
+
+/** Working in-memory state initialized once per page load (never saved to localStorage). */
+let bsQueue = BS_SEED_QUEUE.map((r) => ({ ...r }));
+let bsLogs = BS_SEED_LOGS.map((r) => ({ ...r }));
+let bsBackups = BS_SEED_BACKUPS.map((r) => ({ ...r }));
+let bsOffline = false;
+let bsSchedule = "Daily at 6:00 PM";
+const bsOpenLogs = new Set();
+let bsLogCounter = 10;
+let bsBackupCounter = 10;
+let bsRestoreTarget = null;
+let bsRestoreOpener = null;
+
+/**
+ * Builds HTML for the 4 Backup & Sync KPI cards using the Admin dashboard stat card classes.
+ * @returns {string} HTML string.
+ */
+function buildBsKpisHtml() {
+  const n = bsQueue.length;
+  const queueText = n === 1 ? "1 record" : `${n} records`;
+  const queueSub = n === 0 ? "All records synchronized" : "Stored safely in local DB";
+  const newest = bsBackups.length > 0 ? bsBackups[0] : null;
+  const latestStamp = newest ? formatStamp(newest.when) : "\u2014";
+  const latestSub = newest ? `${newest.file} (${newest.size})` : "No backups yet";
+  const connBadge = bsOffline
+    ? `<span id="bs-conn-badge" class="bd bs-pill-amber">Offline \u2014 Local Only</span>`
+    : `<span id="bs-conn-badge" class="bd active bs-pill">Internet Connected</span>`;
+
+  return `
+    <div class="card st bs-kpi-card">
+      <div class="ic">${LINE_ICONS.backup}</div>
+      <div class="bs-kpi-body">
+        <small>Local Database</small>
+        <div class="bs-kpi-badge-row"><span id="bs-db-badge" class="bd active bs-pill">Online</span></div>
+        <div class="dash-rev-sub">PostgreSQL (Primary Source)</div>
+      </div>
+    </div>
+    <div class="card st bs-kpi-card">
+      <div class="ic">${LINE_ICONS.sync}</div>
+      <div class="bs-kpi-body">
+        <small>Connectivity</small>
+        <div class="bs-kpi-badge-row">${connBadge}</div>
+        <div class="bs-sim-switch-row">
+          <span id="bs-sim-offline-label" class="bs-sim-label" data-bs-action="toggle-offline">Simulate offline</span>
+          <button
+            type="button"
+            role="switch"
+            id="bs-sim-offline-btn"
+            class="set-switch-btn bs-sim-switch"
+            aria-checked="${bsOffline ? "true" : "false"}"
+            aria-labelledby="bs-sim-offline-label"
+            data-bs-action="toggle-offline"
+          >
+            <span class="set-switch-thumb" aria-hidden="true"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+    <div class="card st bs-kpi-card">
+      <div class="ic">${ICONS.clipboard}</div>
+      <div class="bs-kpi-body">
+        <small>Pending Sync Queue</small>
+        <b id="bs-queue-count">${escHtml(queueText)}</b>
+        <div id="bs-queue-sub" class="dash-rev-sub">${escHtml(queueSub)}</div>
+      </div>
+    </div>
+    <div class="card st bs-kpi-card">
+      <div class="ic">${ICONS.checkCircle}</div>
+      <div class="bs-kpi-body">
+        <small>Latest Backup</small>
+        <b id="bs-latest-stamp" class="bs-kpi-stamp">${escHtml(latestStamp)}</b>
+        <div id="bs-latest-sub" class="dash-rev-sub bs-kpi-file">${escHtml(latestSub)}</div>
+      </div>
+    </div>
+  `;
+}
+
+/**
+ * Clears and rebuilds the Backup & Sync KPI row container and runs icon initialization.
+ */
+function renderBsKpis() {
+  const el = $("bs-kpi-row");
+  if (el) {
+    el.innerHTML = "";
+    el.innerHTML = buildBsKpisHtml();
+  }
+  initAppIcons();
+}
+
+/**
+ * Builds HTML for the Unsynchronized Local Queue desktop table.
+ * @returns {string} HTML string.
+ */
+function buildBsQueueTableHtml() {
+  if (bsQueue.length === 0) {
+    return `<div class="bs-empty">All records are synchronized.</div>`;
+  }
+  const rows = bsQueue.map((r) => {
+    const syncCls = r.syncStatus === "Interrupted" ? "bd error bs-pill" : "bd bs-pill-amber";
+    return `
+      <tr>
+        <td><b>${escHtml(r.id)}</b></td>
+        <td>${escHtml(r.module)}</td>
+        <td class="bs-wrap-cell">${escHtml(r.summary)}</td>
+        <td><span class="bd active bs-pill">${escHtml(r.localStatus)}</span></td>
+        <td><span class="${syncCls}">${escHtml(r.syncStatus)}</span></td>
+      </tr>
+    `;
+  }).join("");
+  return `
+    <table class="bs-table">
+      <thead>
+        <tr>
+          <th>Record ID</th>
+          <th>Module</th>
+          <th>Summary</th>
+          <th>Local DB Status</th>
+          <th>Sync Status</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
+}
+
+/**
+ * Builds HTML for the Unsynchronized Local Queue mobile card list.
+ * @returns {string} HTML string.
+ */
+function buildBsQueueCardsHtml() {
+  if (bsQueue.length === 0) {
+    return `<div class="bs-empty">All records are synchronized.</div>`;
+  }
+  return bsQueue.map((r) => {
+    const syncCls = r.syncStatus === "Interrupted" ? "bd error bs-pill" : "bd bs-pill-amber";
+    return `
+      <div class="bs-item-card">
+        <div class="bs-item-head">
+          <b class="bs-item-id">${escHtml(r.id)}</b>
+          <span class="${syncCls}">${escHtml(r.syncStatus)}</span>
+        </div>
+        <div class="bs-item-row"><span class="bs-item-label">Module</span><span class="bs-item-val">${escHtml(r.module)}</span></div>
+        <div class="bs-item-row"><span class="bs-item-label">Summary</span><span class="bs-item-val">${escHtml(r.summary)}</span></div>
+        <div class="bs-item-row"><span class="bs-item-label">Local DB Status</span><span class="bs-item-val"><span class="bd active bs-pill">${escHtml(r.localStatus)}</span></span></div>
+      </div>
+    `;
+  }).join("");
+}
+
+/**
+ * Clears and rebuilds the Unsynchronized Local Queue table and card containers and runs icon initialization.
+ */
+function renderBsQueue() {
+  const tw = $("bs-queue-table-wrap");
+  if (tw) {
+    tw.innerHTML = "";
+    tw.innerHTML = buildBsQueueTableHtml();
+  }
+  const cw = $("bs-queue-cards");
+  if (cw) {
+    cw.innerHTML = "";
+    cw.innerHTML = buildBsQueueCardsHtml();
+  }
+  initAppIcons();
+}
+
+/**
+ * Formats display fields from a transfer log record { id, when, sent, total, dupes, result }.
+ * @param {Object} log - Transfer log record.
+ * @returns {Object} Display properties.
+ */
+function formatBsLogDisplay(log) {
+  const isInterrupted = log.result === "Interrupted Transfer";
+  const isDupe = log.result === "Duplicate Prevented";
+  const sentText = isInterrupted ? `${log.sent} of ${log.total} sent` : `${log.sent} synced`;
+  const dupesText = log.dupes > 0 ? `${log.dupes} skipped` : "0";
+  const badgeCls = isInterrupted ? "bd error bs-pill" : (isDupe ? "bd in bs-pill" : "bd active bs-pill");
+  const detailText = `${log.sent} records sent, ${log.dupes} duplicates skipped. Result: ${log.result}.`;
+  return {
+    stamp: formatStamp(log.when),
+    sentText,
+    dupesText,
+    badgeCls,
+    isInterrupted,
+    detailText
+  };
+}
+
+/**
+ * Builds HTML for the Synchronization Transfer Logs desktop table.
+ * @returns {string} HTML string.
+ */
+function buildBsLogsTableHtml() {
+  const rows = bsLogs.map((l) => {
+    const d = formatBsLogDisplay(l);
+    const isOpen = bsOpenLogs.has(l.id);
+    const actBtn = d.isInterrupted
+      ? `<button type="button" class="btn g sm bs-row-btn" data-bs-action="retry">Retry</button>`
+      : `<button type="button" class="btn g sm bs-row-btn" data-bs-action="view-log" data-log-id="${escHtml(l.id)}" aria-expanded="${isOpen ? "true" : "false"}">View Log</button>`;
+    const detailRow = (!d.isInterrupted && isOpen)
+      ? `<tr class="bs-log-detail-row"><td colspan="5"><div class="bs-log-detail">${escHtml(d.detailText)}</div></td></tr>`
+      : "";
+    return `
+      <tr>
+        <td>${escHtml(d.stamp)}</td>
+        <td>${escHtml(d.sentText)}</td>
+        <td>${escHtml(d.dupesText)}</td>
+        <td><span class="${d.badgeCls}">${escHtml(l.result)}</span></td>
+        <td class="r">${actBtn}</td>
+      </tr>
+      ${detailRow}
+    `;
+  }).join("");
+  return `
+    <table class="bs-table">
+      <thead>
+        <tr>
+          <th>Timestamp</th>
+          <th>Records Sent</th>
+          <th>Duplicates Skipped</th>
+          <th>Result</th>
+          <th class="r">Action</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
+}
+
+/**
+ * Builds HTML for the Synchronization Transfer Logs mobile card list.
+ * @returns {string} HTML string.
+ */
+function buildBsLogsCardsHtml() {
+  return bsLogs.map((l) => {
+    const d = formatBsLogDisplay(l);
+    const isOpen = bsOpenLogs.has(l.id);
+    const actBtn = d.isInterrupted
+      ? `<button type="button" class="btn g bs-card-btn" data-bs-action="retry">Retry</button>`
+      : `<button type="button" class="btn g bs-card-btn" data-bs-action="view-log" data-log-id="${escHtml(l.id)}" aria-expanded="${isOpen ? "true" : "false"}">View Log</button>`;
+    const detailLine = (!d.isInterrupted && isOpen)
+      ? `<div class="bs-log-detail">${escHtml(d.detailText)}</div>`
+      : "";
+    return `
+      <div class="bs-item-card">
+        <div class="bs-item-head">
+          <b class="bs-item-id">${escHtml(d.stamp)}</b>
+          <span class="${d.badgeCls}">${escHtml(l.result)}</span>
+        </div>
+        <div class="bs-item-row"><span class="bs-item-label">Records Sent</span><span class="bs-item-val">${escHtml(d.sentText)}</span></div>
+        <div class="bs-item-row"><span class="bs-item-label">Duplicates Skipped</span><span class="bs-item-val">${escHtml(d.dupesText)}</span></div>
+        ${detailLine}
+        <div class="bs-item-actions">${actBtn}</div>
+      </div>
+    `;
+  }).join("");
+}
+
+/**
+ * Clears and rebuilds the Synchronization Transfer Logs table and card containers and runs icon initialization.
+ */
+function renderBsLogs() {
+  const tw = $("bs-logs-table-wrap");
+  if (tw) {
+    tw.innerHTML = "";
+    tw.innerHTML = buildBsLogsTableHtml();
+  }
+  const cw = $("bs-log-cards");
+  if (cw) {
+    cw.innerHTML = "";
+    cw.innerHTML = buildBsLogsCardsHtml();
+  }
+  initAppIcons();
+}
+
+/**
+ * Builds HTML for the Saved Backups desktop table.
+ * @returns {string} HTML string.
+ */
+function buildBsBackupsTableHtml() {
+  const rows = bsBackups.map((b) => {
+    const stamp = formatStamp(b.when);
+    return `
+      <tr>
+        <td class="bs-file-cell"><b>${escHtml(b.file)}</b></td>
+        <td>${escHtml(stamp)}</td>
+        <td>${escHtml(b.size)}</td>
+        <td><span class="bd bs-pill">${escHtml(b.type)}</span></td>
+        <td class="r">
+          <div class="bs-inline-acts">
+            <button type="button" class="btn g sm bs-row-btn" data-bs-action="download-backup" data-file="${escHtml(b.file)}">Download</button>
+            <span class="bs-act-dot" aria-hidden="true">\u00B7</span>
+            <button type="button" class="btn g sm bs-row-btn" data-bs-action="restore-row" data-backup-id="${escHtml(b.id)}">Restore</button>
+          </div>
+        </td>
+      </tr>
+    `;
+  }).join("");
+  return `
+    <table class="bs-table">
+      <thead>
+        <tr>
+          <th>Backup File</th>
+          <th>Date &amp; Time</th>
+          <th>Size</th>
+          <th>Type</th>
+          <th class="r">Actions</th>
+        </tr>
+      </thead>
+      <tbody>${rows}</tbody>
+    </table>
+  `;
+}
+
+/**
+ * Builds HTML for the Saved Backups mobile card list.
+ * @returns {string} HTML string.
+ */
+function buildBsBackupsCardsHtml() {
+  return bsBackups.map((b) => {
+    const stamp = formatStamp(b.when);
+    return `
+      <div class="bs-item-card">
+        <div class="bs-item-head">
+          <b class="bs-item-id bs-file-cell">${escHtml(b.file)}</b>
+          <span class="bd bs-pill">${escHtml(b.type)}</span>
+        </div>
+        <div class="bs-item-row"><span class="bs-item-label">Date &amp; Time</span><span class="bs-item-val">${escHtml(stamp)}</span></div>
+        <div class="bs-item-row"><span class="bs-item-label">Size</span><span class="bs-item-val">${escHtml(b.size)}</span></div>
+        <div class="bs-item-actions bs-item-actions-2col">
+          <button type="button" class="btn g bs-card-btn" data-bs-action="download-backup" data-file="${escHtml(b.file)}">Download</button>
+          <button type="button" class="btn g bs-card-btn" data-bs-action="restore-row" data-backup-id="${escHtml(b.id)}">Restore</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+}
+
+/**
+ * Clears and rebuilds the Saved Backups table and card containers and runs icon initialization.
+ */
+function renderBsBackups() {
+  const tw = $("bs-backups-table-wrap");
+  if (tw) {
+    tw.innerHTML = "";
+    tw.innerHTML = buildBsBackupsTableHtml();
+  }
+  const cw = $("bs-backup-cards");
+  if (cw) {
+    cw.innerHTML = "";
+    cw.innerHTML = buildBsBackupsCardsHtml();
+  }
+  initAppIcons();
+}
+
+/**
+ * Renders the Backup & Sync view (System Admin only).
+ * @returns {string} HTML string.
+ */
+function getBackupSyncViewHtml() {
+  const schedules = ["Daily at 6:00 PM", "Weekly", "Manual Only"];
+  if (typeof Promise !== "undefined") {
+    Promise.resolve().then(() => {
+      if (typeof initBackupSyncView === "function") initBackupSyncView();
+    });
+  }
+  return `
+    <div id="bs-screen-root" class="bs-screen-root">
+      ${renderPageTitleCard("Backup & Sync", "Manage system backups and record synchronization.")}
+
+      <div id="bs-kpi-row" class="stats dash-kpi-4col bs-kpi-grid">
+        ${buildBsKpisHtml()}
+      </div>
+
+      <section class="card bs-card">
+        <div class="hd bs-card-hd">
+          <h2 class="set-card-title">Record Synchronization</h2>
+          <div class="bs-hd-actions">
+            <button type="button" id="bs-retry-failed-btn" class="btn g bs-hd-btn" data-bs-action="retry">Retry Failed</button>
+            <button type="button" id="bs-sync-now-btn" class="btn bs-hd-btn" data-bs-action="sync-now">Sync Now</button>
+          </div>
+        </div>
+        <div class="bs-card-body">
+          <div class="bs-subsection">
+            <h3 class="bs-subhead">Unsynchronized local queue</h3>
+            <div id="bs-queue-table-wrap" class="tw bs-table-wrap">${buildBsQueueTableHtml()}</div>
+            <div id="bs-queue-cards" class="bs-cards">${buildBsQueueCardsHtml()}</div>
+          </div>
+          <div class="bs-subsection">
+            <h3 class="bs-subhead">Synchronization transfer logs</h3>
+            <div id="bs-logs-table-wrap" class="tw bs-table-wrap">${buildBsLogsTableHtml()}</div>
+            <div id="bs-log-cards" class="bs-cards">${buildBsLogsCardsHtml()}</div>
+          </div>
+        </div>
+      </section>
+
+      <section class="card bs-card">
+        <div class="hd bs-card-hd">
+          <h2 class="set-card-title">Local Database Backups</h2>
+          <div class="bs-hd-actions bs-backup-controls">
+            <div class="bs-schedule-wrap">
+              <label for="bs-schedule-select" class="bs-schedule-label">Auto-backup schedule</label>
+              <select id="bs-schedule-select" class="bs-schedule-select">
+                ${schedules.map((opt) => `<option value="${escHtml(opt)}" ${bsSchedule === opt ? "selected" : ""}>${escHtml(opt)}</option>`).join("")}
+              </select>
+            </div>
+            <button type="button" id="bs-restore-latest-btn" class="btn g bs-hd-btn" data-bs-action="restore-latest">Restore Backup</button>
+            <button type="button" id="bs-create-backup-btn" class="btn bs-hd-btn" data-bs-action="create-backup">Create Backup Now</button>
+          </div>
+        </div>
+        <div class="bs-card-body">
+          <div class="bs-subsection">
+            <h3 class="bs-subhead">Saved backups</h3>
+            <div id="bs-backups-table-wrap" class="tw bs-table-wrap">${buildBsBackupsTableHtml()}</div>
+            <div id="bs-backup-cards" class="bs-cards">${buildBsBackupsCardsHtml()}</div>
+          </div>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+/**
+ * Flips the Simulate Offline switch and re-renders the Connectivity KPI card.
+ */
+function handleBsToggleOffline() {
+  bsOffline = !bsOffline;
+  renderBsKpis();
+}
+
+/**
+ * Handles the "Sync Now" action on Backup & Sync.
+ */
+function handleBsSyncNow() {
+  const n = bsQueue.length;
+  if (bsOffline) {
+    showAppToast(`Offline \u2014 ${n} records stay in the local queue until the connection returns.`);
+    return;
+  }
+  if (n === 0) {
+    showAppToast("Nothing to synchronize \u2014 all records are up to date.");
+    return;
+  }
+  bsQueue = [];
+  bsLogs.unshift({
+    id: `bs-log-${++bsLogCounter}`,
+    when: new Date(),
+    sent: n,
+    total: n,
+    dupes: 0,
+    result: "Successful Transfer"
+  });
+  renderBsKpis();
+  renderBsQueue();
+  renderBsLogs();
+  const label = n === 1 ? "1 local record" : `${n} local records`;
+  showAppToast(`${label} synchronized to remote view \u2014 0 duplicates created`);
+}
+
+/**
+ * Handles "Retry Failed" (header) and "Retry" (log row) on Backup & Sync.
+ */
+function handleBsRetryFailed() {
+  const n = bsQueue.length;
+  if (bsOffline) {
+    showAppToast(`Offline \u2014 ${n} records stay in the local queue until the connection returns.`);
+    return;
+  }
+  const k = bsQueue.filter((r) => r.syncStatus === "Interrupted").length;
+  const hasInterruptedLog = bsLogs.some((l) => l.result === "Interrupted Transfer");
+  if (k === 0 && !hasInterruptedLog) {
+    showAppToast("No failed transfers to retry.");
+    return;
+  }
+  bsQueue = bsQueue.filter((r) => r.syncStatus !== "Interrupted");
+  bsLogs.forEach((l) => {
+    if (l.result === "Interrupted Transfer") {
+      l.sent = l.total;
+      l.result = "Successful Transfer";
+    }
+  });
+  renderBsKpis();
+  renderBsQueue();
+  renderBsLogs();
+  if (k === 0) {
+    showAppToast("Interrupted transfer completed \u2014 0 duplicates created");
+  } else if (k === 1) {
+    showAppToast("1 failed record retried and synchronized \u2014 0 duplicates created");
+  } else {
+    showAppToast(`${k} failed records retried and synchronized \u2014 0 duplicates created`);
+  }
+}
+
+/**
+ * Toggles the inline detail line for a transfer log entry.
+ * @param {string} logId - Log record ID.
+ */
+function handleBsToggleLog(logId) {
+  if (!logId) return;
+  if (bsOpenLogs.has(logId)) {
+    bsOpenLogs.delete(logId);
+  } else {
+    bsOpenLogs.add(logId);
+  }
+  renderBsLogs();
+}
+
+/**
+ * Creates a new Manual backup row at the top of the backups list and updates the Latest Backup KPI.
+ */
+function handleBsCreateBackup() {
+  const now = new Date();
+  const pad = (x) => (x < 10 ? "0" + x : String(x));
+  const file = `motocare_${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}.sql`;
+  bsBackups.unshift({
+    id: `bs-bk-${++bsBackupCounter}`,
+    file,
+    when: now,
+    size: "12.5 MB",
+    type: "Manual"
+  });
+  renderBsBackups();
+  renderBsKpis();
+  showAppToast("Backup created and saved locally");
+}
+
+/**
+ * Stores the selected auto-backup schedule and shows a confirmation toast.
+ * @param {string} val - Selected schedule label.
+ */
+function handleBsScheduleChange(val) {
+  if (!val) return;
+  bsSchedule = val;
+  showAppToast(`Auto-backup schedule set to ${val}`);
+}
+
+/**
+ * Shows a download toast for the selected backup file without creating a real file.
+ * @param {string} file - Backup file name.
+ */
+function handleBsDownloadBackup(file) {
+  if (!file) return;
+  showAppToast(`Download started: ${file}`);
+}
+
+/**
+ * Opens the Restore Backup confirmation modal for the specified backup record.
+ * @param {Object} backup - Backup record { id, file, when, size, type }.
+ * @param {HTMLElement|null} [openerEl=null] - Button that opened the modal, for focus restoration.
+ */
+function openBsRestoreModal(backup, openerEl = null) {
+  if (!backup) return;
+  bsRestoreTarget = backup;
+  bsRestoreOpener = openerEl || (typeof document !== "undefined" ? document.activeElement : null);
+  let ov = $("bs-restore-ov");
+  let md = $("bs-restore-md");
+  if (!ov && typeof document !== "undefined" && document.body) {
+    ov = document.createElement("div");
+    ov.id = "bs-restore-ov";
+    ov.className = "ov bs-modal-ov";
+    ov.setAttribute("role", "dialog");
+    ov.setAttribute("aria-modal", "true");
+    ov.setAttribute("aria-labelledby", "bs-restore-title");
+    ov.setAttribute("tabindex", "-1");
+    md = document.createElement("div");
+    md.id = "bs-restore-md";
+    md.className = "md bs-modal-card";
+    ov.appendChild(md);
+    ov.onclick = (e) => {
+      if (e.target.id === "bs-restore-ov") closeBsRestoreModal();
+    };
+    document.body.appendChild(ov);
+  }
+  if (!ov || !md) return;
+
+  const stamp = formatStamp(backup.when);
+  md.innerHTML = `
+    <div class="bs-modal-head">
+      <h2 id="bs-restore-title" class="bs-modal-title">Restore backup?</h2>
+    </div>
+    <p class="bs-modal-body">Restore ${escHtml(backup.file)} (${escHtml(stamp)})? The current local data will be replaced with this backup. Records created after this backup may not be recoverable.</p>
+    <div class="acts bs-modal-acts">
+      <button type="button" id="bs-restore-cancel" class="btn g bs-modal-btn" onclick="closeBsRestoreModal()">Cancel</button>
+      <button type="button" id="bs-restore-confirm" class="btn btn-danger bs-modal-btn bs-btn-danger" onclick="confirmBsRestoreModal()">Restore</button>
+    </div>
+  `;
+
+  ov.classList.add("on");
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.add("jc-scroll-locked");
+    document.body.style.overflow = "hidden";
+  }
+  const cancelBtn = $("bs-restore-cancel");
+  if (cancelBtn && typeof cancelBtn.focus === "function") {
+    cancelBtn.focus();
+  }
+}
+
+/**
+ * Closes the Restore Backup confirmation modal, unlocks page scroll, and restores focus to the opener button.
+ */
+function closeBsRestoreModal() {
+  const ov = $("bs-restore-ov");
+  if (ov) {
+    ov.classList.remove("on");
+  }
+  if (typeof document !== "undefined" && document.body) {
+    document.body.classList.remove("jc-scroll-locked");
+    document.body.style.overflow = "";
+  }
+  const opener = bsRestoreOpener;
+  bsRestoreOpener = null;
+  bsRestoreTarget = null;
+  if (opener && typeof opener.focus === "function") {
+    try {
+      opener.focus();
+    } catch (e) {}
+  }
+}
+
+/**
+ * Confirms the Restore Backup modal: closes the dialog and toasts without altering any real stored data.
+ */
+function confirmBsRestoreModal() {
+  const target = bsRestoreTarget;
+  const file = target ? target.file : "";
+  closeBsRestoreModal();
+  if (file) {
+    showAppToast(`Backup restored from ${file}`);
+  }
+}
+
+/**
+ * Renders the 4 Backup & Sync sections and binds ONE delegated click listener and ONE delegated change listener
+ * on the screen root (#bs-screen-root), guarded by data-bs-bound="true".
+ */
+function initBackupSyncView() {
+  renderBsKpis();
+  renderBsQueue();
+  renderBsLogs();
+  renderBsBackups();
+  const root = $("bs-screen-root");
+  if (!root || root.getAttribute("data-bs-bound") === "true") return;
+  root.setAttribute("data-bs-bound", "true");
+
+  root.addEventListener("click", (e) => {
+    const t = e.target && e.target.closest ? e.target.closest("[data-bs-action]") : null;
+    if (!t) return;
+    const act = t.getAttribute("data-bs-action");
+    if (act === "toggle-offline") {
+      handleBsToggleOffline();
+    } else if (act === "sync-now") {
+      handleBsSyncNow();
+    } else if (act === "retry") {
+      handleBsRetryFailed();
+    } else if (act === "view-log") {
+      handleBsToggleLog(t.getAttribute("data-log-id"));
+    } else if (act === "create-backup") {
+      handleBsCreateBackup();
+    } else if (act === "download-backup") {
+      handleBsDownloadBackup(t.getAttribute("data-file"));
+    } else if (act === "restore-latest") {
+      if (bsBackups.length > 0) {
+        openBsRestoreModal(bsBackups[0], t);
+      }
+    } else if (act === "restore-row") {
+      const bid = t.getAttribute("data-backup-id");
+      const bk = bsBackups.find((x) => x.id === bid);
+      if (bk) {
+        openBsRestoreModal(bk, t);
+      }
+    }
+  });
+
+  root.addEventListener("change", (e) => {
+    const sel = e.target && e.target.id === "bs-schedule-select" ? e.target : null;
+    if (sel) {
+      handleBsScheduleChange(sel.value);
+    }
+  });
+}
+
+/**
  * View renderers registry containing HTML generator functions for each screen.
  */
 const R = {
@@ -5325,13 +6867,9 @@ const R = {
     const revData = getTodayRevenueData();
 
     // Counts matching Active Repairs
-    const unassignedCount = Array.isArray(REP_STATIC_CARDS)
-      ? REP_STATIC_CARDS.filter((c) => c.filter === "waiting" || c.markedBy === "—").length
-      : countableWos.filter((o) => o.st !== "Completed" && o.st !== "Cancelled" && o.st !== "Ready for Pickup" && (!o.mech || o.mech === "Unassigned" || o.mech.trim() === "")).length;
-
-    const awaitingCount = Array.isArray(REP_STATIC_CARDS)
-      ? REP_STATIC_CARDS.filter((c) => c.filter === "awaiting").length
-      : countableWos.filter((o) => o.st === "Awaiting Parts/Approval" && !o.cancel).length;
+    const activeServiceJobs = getActiveServiceJobs();
+    const unassignedCount = activeServiceJobs.filter((j) => getJobAssignees(j).length === 0).length;
+    const awaitingCount = activeServiceJobs.filter((j) => j.filter === "awaiting").length;
 
     const d = new Date().toLocaleDateString("en-US", {
       weekday: "long",
@@ -5437,7 +6975,7 @@ const R = {
     return `<div class="card top">
   <div>
     <h1>Service Status</h1>
-    <p>Move each job through the work order lifecycle</p>
+    <p>Move each job through the service lifecycle</p>
   </div>
 </div>
 <div class="rep-chips" id="rep-filter-chips" role="group" aria-label="Filter by status">
@@ -5612,21 +7150,21 @@ const R = {
   },
 
   /**
-   * System Settings view (System Admin only; title-card-only in Pass 1).
+   * System Settings view (System Admin only).
    * @returns {string} HTML string.
    */
   settings() {
     if (!isSuper() || !canOpen("settings")) return renderNoAccess();
-    return renderPageTitleCard("System Settings", "System-level configuration and settings.");
+    return getSettingsViewHtml();
   },
 
   /**
-   * Backup & Sync view (System Admin only; title-card-only in Pass 1).
+   * Backup & Sync view (System Admin only).
    * @returns {string} HTML string.
    */
   sync() {
     if (!isSuper() || !canOpen("sync")) return renderNoAccess();
-    return renderPageTitleCard("Backup & Sync", "Manage system backups and record synchronization.");
+    return getBackupSyncViewHtml();
   },
 
   /**
@@ -5906,7 +7444,8 @@ function closeRecord() {
   ["insp-ov", closeInspModal],
   ["rcpt-ov", closeReceipt],
   ["pos-void-ov", closePosVoidModal],
-  ["access-ov", closeViewAccessModal]
+  ["access-ov", closeViewAccessModal],
+  ["bs-restore-ov", closeBsRestoreModal]
 ].forEach(([id, fn]) => {
   const el = $(id);
   if (el) {
@@ -5929,6 +7468,10 @@ document.onkeydown = (e) => {
     }
     if (mobileDrawerOpen) {
       closeAppDrawer();
+      return;
+    }
+    if ($("bs-restore-ov") && $("bs-restore-ov").classList.contains("on")) {
+      closeBsRestoreModal();
       return;
     }
     if ($("access-ov") && $("access-ov").classList.contains("on")) {
@@ -7360,6 +8903,14 @@ function renderInspModal(id) {
   const compStr = (o.complaints && o.complaints.length) ? o.complaints.map(escHtml).join(", ") : "None";
   const notesStr = o.notes ? escHtml(o.notes) : (o.note ? escHtml(o.note) : "None");
 
+  const jcPrimaryId = usesRecordNoTitles()
+    ? (getMotorcycleRecordNo(o) || "Unregistered")
+    : (b && b.plate ? b.plate : "NO PLATE");
+  const jcAssignees = getJobAssignees(o);
+  const jcAssignedText = jcAssignees.length
+    ? jcAssignees.map((a) => `${a.name} (${a.role})`).join(", ")
+    : "Unassigned";
+
   // Ensure modal container has jc-modal class
   md.className = "insp-md jc-modal";
 
@@ -7368,7 +8919,7 @@ function renderInspModal(id) {
     <div class="jc-head">
       <div class="jc-title-wrap">
         <div class="jc-title" id="insp-modal-title">
-          <span>${b ? escHtml(b.plate) : "NO PLATE"} · ${b ? escHtml(b.make + " " + b.model + (b.year ? " " + b.year : "")) : "Unknown"}</span>
+          <span>${escHtml(jcPrimaryId)} · ${b ? escHtml(b.make + " " + b.model + (b.year ? " " + b.year : "")) : "Unknown"}</span>
           <span class="jc-jo-chip">${escHtml(jo)}</span>
         </div>
         <div class="jc-subtitle">Job card</div>
@@ -7451,8 +9002,8 @@ function renderInspModal(id) {
             <span class="jc-info-val">${formatJobDate(o.at)}</span>
           </div>
           <div class="jc-info-item">
-            <span class="jc-info-label">Marked by</span>
-            <span class="jc-info-val">${escHtml((o.mech && o.mech !== "Unassigned") ? o.mech : "-")}</span>
+            <span class="jc-info-label">Assigned</span>
+            <span class="jc-info-val">${escHtml(jcAssignedText)}</span>
           </div>
           <div class="jc-info-item">
             <span class="jc-info-label">Current Status</span>
@@ -8603,9 +10154,9 @@ const SEEDED_BILL_ORDERS = [
     customer: "Antonio Luna",
     phone: "0922 555 0214",
     plate: "GHI-3412",
-    model: "Honda Beat 110",
+    model: "Suzuki Raider R150",
     mech: "Larpus",
-    total: 1150,
+    total: 1360,
     advances: 0,
     st: "Completed",
     payMethod: "Cash",
@@ -8622,8 +10173,8 @@ const SEEDED_BILL_ORDERS = [
     phone: "0920 555 0177",
     plate: "DEF-5678",
     model: "Honda Click 125",
-    mech: "Staff",
-    total: 500,
+    mech: "Unassigned",
+    total: 610,
     advances: 0,
     st: "Completed",
     payMethod: "GCash",
