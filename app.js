@@ -645,23 +645,23 @@ function applySvcDemoDataFix(db) {
     },
     {
       plate: "XYZ-1122", seq: 4, bikeId: "b16", custId: "c11", make: "Honda", model: "XR 150", year: 2022,
-      woId: "w16", st: "Awaiting Parts/Approval", filter: "awaiting", badgeText: "AWAITING PARTS",
+      woId: "w16", st: "Awaiting Parts/Approval", filter: "awaiting", badgeText: "AWAITING PARTS/APPROVAL",
       mech: "Larpus", assistingMechanic: "Hiyo", sv: [], servicesText: "Clutch assembly replacement", totalVal: 4500,
       items: [{ id: "it-w16-1", name: "Clutch assembly replacement", kind: "labor", qty: 1, price: 4500, src: "shop" }]
     },
     {
       plate: "QWE-5544", seq: 5, bikeId: "b17", custId: "c12", make: "Rusi", model: "TC 150", year: 2021,
-      woId: "w17", st: "Checking", filter: "checking", badgeText: "CHECKING",
+      woId: "w17", st: "Checking", filter: "checking", badgeText: "FINAL CHECK",
       mech: "Hiyo", assistingMechanic: "", sv: [], servicesText: "Diagnostic scan, Electrical", totalVal: "TBD", isTbd: true
     },
     {
       plate: "DEF-5678", seq: 6, bikeId: "b3", custId: "c3", make: "Honda", model: "Click 125", year: 2020,
-      woId: "w3", st: "Waiting for Mechanic", filter: "waiting", badgeText: "WAITING MECHANIC",
+      woId: "w3", st: "Waiting for Mechanic", filter: "awaiting", badgeText: "AWAITING PARTS/APPROVAL",
       mech: "", assistingMechanic: "", sv: ["s5"], servicesText: "Tune-up", totalVal: 610
     },
     {
       plate: "RTY-3321", seq: 7, bikeId: "b18", custId: "c13", make: "Honda", model: "Click 125i", year: 2022,
-      woId: "w18", st: "Waiting for Mechanic", filter: "waiting", badgeText: "WAITING MECHANIC",
+      woId: "w18", st: "Waiting for Mechanic", filter: "awaiting", badgeText: "AWAITING PARTS/APPROVAL",
       mech: "", assistingMechanic: "", sv: [], servicesText: "FI Cleaning, Spark Plug", totalVal: 800,
       items: [
         { id: "it-w18-1", name: "FI Cleaning", kind: "labor", qty: 1, price: 540, src: "shop" },
@@ -3119,7 +3119,7 @@ function getJobNumber(o) {
 
 /**
  * Builds an HTML status badge for a work order status.
- * Displays "READY FOR BILLING" in the UI for "Ready for Pickup" status.
+ * Displays "READY FOR BILLING" for "Ready for Pickup" and "FINAL CHECK" for "Checking".
  * @param {string} s - Status string.
  * @returns {string} HTML span element string.
  */
@@ -3127,7 +3127,10 @@ const badge = (s) => {
   if (s === "Cancelled") {
     return `<span class="badge-cancelled">CANCELLED</span>`;
   }
-  const label = s === "Ready for Pickup" ? "READY FOR BILLING" : (s || "").toUpperCase();
+  const label =
+    s === "Ready for Pickup" ? "READY FOR BILLING" :
+    s === "Checking" ? "FINAL CHECK" :
+    (s || "").toUpperCase();
   return `<span class="bd ${cls(s)}">${escHtml(label)}</span>`;
 };
 
@@ -4265,16 +4268,17 @@ function getActiveServiceJobs() {
 
     const makeModel = b ? `${b.make || ""} ${b.model || ""}`.trim() : (fallback.motorcycle || "");
     const st = (o && o.st) || fallback.st || "In Progress";
-    const filter = (o && o.filter) || fallback.filter || (
-      st === "Awaiting Parts/Approval" ? "awaiting" :
-      st === "Waiting for Mechanic" ? "waiting" :
+    const rawFilter = (o && o.filter) || fallback.filter || (
+      st === "Awaiting Parts/Approval" || st === "Waiting for Mechanic" ? "awaiting" :
       st === "Checking" ? "checking" : "progress"
     );
-    const badgeText = (o && o.badgeText) || fallback.badgeText || (
-      filter === "awaiting" ? "AWAITING PARTS" :
-      filter === "waiting" ? "WAITING MECHANIC" :
-      filter === "checking" ? "CHECKING" : "IN PROGRESS"
-    );
+    const filter = rawFilter === "waiting" ? "awaiting" : rawFilter;
+    const isWaitingMech = st === "Waiting for Mechanic" || rawFilter === "waiting";
+    const badgeText =
+      filter === "awaiting" ? "AWAITING PARTS/APPROVAL" :
+      filter === "checking" ? "FINAL CHECK" :
+      ((o && o.badgeText) || fallback.badgeText || "IN PROGRESS");
+    const mechBadgeText = isWaitingMech ? "WAITING MECHANIC" : badgeText;
     const svcList = o ? getJobServicesList(o) : [];
     const services = (o && o.servicesText) || (svcList.length ? svcList.join(", ") : "") || fallback.services || "\u2014";
     let totalStr = fallback.total || "TBD";
@@ -4297,8 +4301,9 @@ function getActiveServiceJobs() {
       motorcycle: makeModel,
       st,
       filter,
-      group: filter === "waiting" ? "waiting" : "progress",
+      group: isWaitingMech ? "waiting" : "progress",
       badgeText,
+      mechBadgeText,
       mech: o ? (o.mech || "") : (fallback.mech || ""),
       assistingMechanic: o && Object.prototype.hasOwnProperty.call(o, "assistingMechanic")
         ? o.assistingMechanic
@@ -4315,8 +4320,8 @@ function getActiveServiceJobs() {
 const MECHANIC_STATIC_JOBS = [
   { id: "w4", plate: "GHI-3412", motorcycle: "Suzuki Raider R150", group: "progress", filter: "progress", badgeText: "IN PROGRESS", mech: "Larpus", assistingMechanic: "", services: "Change oil, Tune-up", total: "\u20B11,360" },
   { id: "w5", plate: "JKL-7821", motorcycle: "Honda ADV 160", group: "progress", filter: "progress", badgeText: "IN PROGRESS", mech: "Larpus", assistingMechanic: "", services: "CVT cleaning", total: "\u20B1750" },
-  { id: "w3", plate: "DEF-5678", motorcycle: "Honda Click 125", group: "waiting", filter: "waiting", badgeText: "WAITING MECHANIC", mech: "", assistingMechanic: "", services: "Tune-up", total: "\u20B1610" },
-  { id: "w18", plate: "RTY-3321", motorcycle: "Honda Click 125i", group: "waiting", filter: "waiting", badgeText: "WAITING MECHANIC", mech: "", assistingMechanic: "", services: "FI Cleaning, Spark Plug", total: "\u20B1800" }
+  { id: "w3", plate: "DEF-5678", motorcycle: "Honda Click 125", group: "waiting", filter: "awaiting", badgeText: "WAITING MECHANIC", mech: "", assistingMechanic: "", services: "Tune-up", total: "\u20B1610" },
+  { id: "w18", plate: "RTY-3321", motorcycle: "Honda Click 125i", group: "waiting", filter: "awaiting", badgeText: "WAITING MECHANIC", mech: "", assistingMechanic: "", services: "FI Cleaning, Spark Plug", total: "\u20B1800" }
 ];
 
 /**
@@ -4327,7 +4332,8 @@ const MECHANIC_STATIC_JOBS = [
  */
 function renderMechanicJobCard(job) {
   const hdr = getSvcCardHeaderText(job);
-  const groupCls = job.filter === "waiting" || job.group === "waiting" ? "waiting" : "progress";
+  const groupCls = job.group === "waiting" ? "waiting" : "progress";
+  const displayBadge = job.mechBadgeText || job.badgeText;
 
   return `
     <div class="rep-card mech-job-card svc-card ${groupCls}">
@@ -4337,7 +4343,7 @@ function renderMechanicJobCard(job) {
           <div class="rep-card-sub svc-card-sub">${escHtml(hdr.subtitle)}</div>
         </div>
         <div class="rep-card-badge">
-          <span class="bd">${escHtml(job.badgeText)}</span>
+          <span class="bd">${escHtml(displayBadge)}</span>
         </div>
       </div>
       <div class="rep-card-divider"></div>
@@ -5185,15 +5191,14 @@ function getInspSampleJobHtml() {
    ========================================================== */
 
 /**
- * Filter chip definitions for the Service Status demo view.
- * Exact 5 filters in specified order with fixed counts.
+ * Filter chip definitions for the Service Status view.
+ * Exact 4 filters in specified order; "All Active" count is derived from active rows.
  */
 const REP_STATUS_CHIPS = [
-  { key: "all", label: "All Active (7)" },
+  { key: "all", label: "All Active" },
   { key: "awaiting", label: "Awaiting Parts/Approval" },
-  { key: "waiting", label: "Waiting for Mechanic" },
   { key: "progress", label: "In Progress" },
-  { key: "checking", label: "Checking" },
+  { key: "checking", label: "Final Check" }
 ];
 
 /**
@@ -5204,33 +5209,48 @@ const REP_STATIC_CARDS = [
   { id: "w4", plate: "GHI-3412", motorcycle: "Suzuki Raider R150", st: "In Progress", filter: "progress", badgeText: "IN PROGRESS", mech: "Larpus", assistingMechanic: "", services: "Change oil, Tune-up", total: "\u20B11,360" },
   { id: "w5", plate: "JKL-7821", motorcycle: "Honda ADV 160", st: "In Progress", filter: "progress", badgeText: "IN PROGRESS", mech: "Larpus", assistingMechanic: "", services: "CVT cleaning", total: "\u20B1750" },
   { id: "w6", plate: "MNO-9043", motorcycle: "Yamaha Sniper 150 V2", st: "In Progress", filter: "progress", badgeText: "IN PROGRESS", mech: "Hiyo", assistingMechanic: "", services: "Change oil, Valve clearance", total: "\u20B11,200" },
-  { id: "w16", plate: "XYZ-1122", motorcycle: "Honda XR 150", st: "Awaiting Parts/Approval", filter: "awaiting", badgeText: "AWAITING PARTS", mech: "Larpus", assistingMechanic: "Hiyo", services: "Clutch assembly replacement", total: "\u20B14,500" },
-  { id: "w17", plate: "QWE-5544", motorcycle: "Rusi TC 150", st: "Checking", filter: "checking", badgeText: "CHECKING", mech: "Hiyo", assistingMechanic: "", services: "Diagnostic scan, Electrical", total: "TBD" },
-  { id: "w3", plate: "DEF-5678", motorcycle: "Honda Click 125", st: "Waiting for Mechanic", filter: "waiting", badgeText: "WAITING MECHANIC", mech: "", assistingMechanic: "", services: "Tune-up", total: "\u20B1610" },
-  { id: "w18", plate: "RTY-3321", motorcycle: "Honda Click 125i", st: "Waiting for Mechanic", filter: "waiting", badgeText: "WAITING MECHANIC", mech: "", assistingMechanic: "", services: "FI Cleaning, Spark Plug", total: "\u20B1800" }
+  { id: "w16", plate: "XYZ-1122", motorcycle: "Honda XR 150", st: "Awaiting Parts/Approval", filter: "awaiting", badgeText: "AWAITING PARTS/APPROVAL", mech: "Larpus", assistingMechanic: "Hiyo", services: "Clutch assembly replacement", total: "\u20B14,500" },
+  { id: "w17", plate: "QWE-5544", motorcycle: "Rusi TC 150", st: "Checking", filter: "checking", badgeText: "FINAL CHECK", mech: "Hiyo", assistingMechanic: "", services: "Diagnostic scan, Electrical", total: "TBD" },
+  { id: "w3", plate: "DEF-5678", motorcycle: "Honda Click 125", st: "Waiting for Mechanic", filter: "awaiting", badgeText: "AWAITING PARTS/APPROVAL", mech: "", assistingMechanic: "", services: "Tune-up", total: "\u20B1610" },
+  { id: "w18", plate: "RTY-3321", motorcycle: "Honda Click 125i", st: "Waiting for Mechanic", filter: "awaiting", badgeText: "AWAITING PARTS/APPROVAL", mech: "", assistingMechanic: "", services: "FI Cleaning, Spark Plug", total: "\u20B1800" }
 ];
 
 /**
  * Active status filter key on Service Status page.
- * Values: "all" | "awaiting" | "waiting" | "progress" | "checking".
+ * Values: "all" | "awaiting" | "progress" | "checking".
  * Lives only in memory, resets to "all" on page open.
  */
 let repStatusFilter = "all";
 
 /**
- * Builds HTML string for the 5 status filter chip buttons.
+ * Normalizes a Service Status filter key, mapping legacy "waiting" to "awaiting".
+ * @param {string} filter - Incoming status filter key.
+ * @returns {"all"|"awaiting"|"progress"|"checking"} Normalized filter key.
+ */
+function normalizeRepStatusFilter(filter) {
+  if (filter === "waiting") return "awaiting";
+  if (filter === "awaiting" || filter === "progress" || filter === "checking") return filter;
+  return "all";
+}
+
+/**
+ * Builds HTML string for the 4 status filter chip buttons.
+ * Derives the "All Active (n)" count from active service rows.
  * @returns {string} HTML string of chip buttons.
  */
 function getRepFilterChipsHtml() {
+  const activeKey = normalizeRepStatusFilter(repStatusFilter);
+  const totalCount = getActiveServiceJobs().length;
   return REP_STATUS_CHIPS.map((c) => {
-    const isSelected = repStatusFilter === c.key;
+    const isSelected = activeKey === c.key;
+    const label = c.key === "all" ? `${c.label} (${totalCount})` : c.label;
     return `<button
       type="button"
       id="rep-chip-${c.key}"
       class="chip rep-filter-chip rep-filter-chip--${c.key}${isSelected ? " on" : ""}"
       aria-pressed="${isSelected ? "true" : "false"}"
       onclick="setRepStatusFilter('${c.key}')"
-    >${c.label}</button>`;
+    >${label}</button>`;
   }).join("");
 }
 
@@ -5239,10 +5259,11 @@ function getRepFilterChipsHtml() {
  * @returns {string} HTML string of cards.
  */
 function getRepCardsHtml() {
+  const activeKey = normalizeRepStatusFilter(repStatusFilter);
   const allJobs = getActiveServiceJobs();
-  const cards = repStatusFilter === "all"
+  const cards = activeKey === "all"
     ? allJobs
-    : allJobs.filter((item) => item.filter === repStatusFilter);
+    : allJobs.filter((item) => item.filter === activeKey);
 
   return cards.map((item) => {
     const hdr = getSvcCardHeaderText(item);
@@ -5286,10 +5307,10 @@ function getRepCardsHtml() {
 /**
  * Sets active status filter on the Service Status page and updates the DOM.
  * Updates aria-pressed and classes on chips, and re-renders the card grid.
- * @param {"all"|"awaiting"|"waiting"|"progress"|"checking"} filter - Target status key.
+ * @param {"all"|"awaiting"|"progress"|"checking"} filter - Target status key.
  */
 function setRepStatusFilter(filter) {
-  repStatusFilter = filter;
+  repStatusFilter = normalizeRepStatusFilter(filter);
   REP_STATUS_CHIPS.forEach((c) => {
     const btn = $(`rep-chip-${c.key}`);
     if (btn) {
@@ -6966,12 +6987,12 @@ const R = {
   },
 
   /**
-   * Service Status view: renders page title card, 5 status filter chips, and 7 static cards.
-   * Resets active filter to "all" on every page open.
+   * Service Status view: renders page title card, 4 status filter chips, and 7 active cards.
+   * Normalizes active filter (mapping legacy "waiting" to "awaiting") on page open.
    * @returns {string} HTML string.
    */
   rep() {
-    if (!repStatusFilter) repStatusFilter = "all";
+    repStatusFilter = normalizeRepStatusFilter(repStatusFilter);
     return `<div class="card top">
   <div>
     <h1>Service Status</h1>
@@ -7037,6 +7058,8 @@ const R = {
           type="text"
           placeholder="Search price menu items by name..."
           value="${escHtml(catSearch)}"
+          oninput="onCatSearchInput(this.value)"
+          onkeydown="if(event.key==='Enter')event.preventDefault()"
           style="height:42px;font-size:14px;width:100%"
         />
         <div id="cat-chips" class="cat-chips" role="group" aria-label="Filter by category">
@@ -8393,15 +8416,37 @@ function startNewInspectionWorkOrder(bid) {
 
 let catSearch = "";
 
-/** Active category filter for Service & Parts Catalog: "all" | "labor" | "part". In-memory only. */
+/** Active category filter for Service & Parts Catalog: "all" | "labor" | "part" | "fluid". In-memory only. */
 let catFilter = "all";
 
 /** Category filter chip definitions for Service & Parts Catalog */
 const CAT_CHIPS = [
   { id: "all",   label: "All" },
-  { id: "labor", label: "Labor / Service" },
-  { id: "part",  label: "Part / Fluid" }
+  { id: "labor", label: "Service" },
+  { id: "part",  label: "Part" },
+  { id: "fluid", label: "Fluid" }
 ];
+
+/**
+ * Returns the display category ("Service", "Part", or "Fluid") for a catalog item without altering stored data.
+ * Items with stored kind "part" are shown as "Fluid" when their name matches a fluid keyword and not a part exception.
+ * @param {Object|null} item - Catalog item with kind ("labor"|"part") and name.
+ * @returns {"Service"|"Part"|"Fluid"|""} Display category label.
+ */
+function getCatDisplayCategory(item) {
+  if (!item || typeof item !== "object") return "";
+  if (item.kind === "labor") return "Service";
+  if (item.kind === "part") {
+    const lowerName = String(item.name || "").toLowerCase();
+    const fluidKeywords = ["oil", "fluid", "grease", "coolant", "lubricant", "lube", "cleaner", "additive", "solvent"];
+    const partExceptions = ["filter", "seal", "gasket", "pad", "plug", "belt", "cable", "bearing", "bulb"];
+    const hasFluidWord = fluidKeywords.some((kw) => lowerName.includes(kw));
+    const hasPartException = partExceptions.some((kw) => lowerName.includes(kw));
+    if (hasFluidWord && !hasPartException) return "Fluid";
+    return "Part";
+  }
+  return "";
+}
 
 /**
  * Generates HTML string for the category filter chips in the Catalog view.
@@ -8414,12 +8459,42 @@ function getCatChipsHtml() {
       type="button"
       id="cat-chip-${chip.id}"
       class="chip ${isSelected ? "on" : ""}"
-      role="button"
       aria-pressed="${isSelected ? "true" : "false"}"
-      data-demo="true"
-      onclick="showDemoNotice()"
+      onclick="setCatFilter('${chip.id}')"
     >${chip.label}</button>`;
   }).join("");
+}
+
+/**
+ * Sets the active category filter chip on Service & Parts Catalog and re-renders the table.
+ * @param {"all"|"labor"|"part"|"fluid"} id - Selected chip key.
+ */
+function setCatFilter(id) {
+  catFilter = (id === "labor" || id === "part" || id === "fluid") ? id : "all";
+  CAT_CHIPS.forEach((chip) => {
+    const btn = $(`cat-chip-${chip.id}`);
+    if (btn) {
+      const isSelected = catFilter === chip.id;
+      btn.className = `chip ${isSelected ? "on" : ""}`;
+      btn.setAttribute("aria-pressed", isSelected ? "true" : "false");
+    }
+  });
+  const wrap = $("cat-table-wrap");
+  if (wrap) {
+    wrap.innerHTML = getCatTableHtml();
+  }
+}
+
+/**
+ * Updates catalog live search query and re-renders the table together with the active category chip.
+ * @param {string} val - Search input value.
+ */
+function onCatSearchInput(val) {
+  catSearch = String(val || "");
+  const wrap = $("cat-table-wrap");
+  if (wrap) {
+    wrap.innerHTML = getCatTableHtml();
+  }
 }
 
 /**
@@ -8472,10 +8547,13 @@ function getCatTableHtml() {
   const all = getCatalogItems("all");
   const filtered = (Array.isArray(all) ? all : []).filter((it) => {
     if (!it) return false;
+    const displayCat = getCatDisplayCategory(it);
     if (catFilter === "labor") {
-      if (it.kind !== "labor") return false;
+      if (displayCat !== "Service") return false;
     } else if (catFilter === "part") {
-      if (it.kind !== "part") return false;
+      if (displayCat !== "Part") return false;
+    } else if (catFilter === "fluid") {
+      if (displayCat !== "Fluid") return false;
     }
     if (q) {
       const name = (it.name || "").toLowerCase();
@@ -8501,12 +8579,13 @@ function getCatTableHtml() {
             !filtered.length
               ? `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:24px">No menu items found.</td></tr>`
               : filtered.map((it) => {
+                  const displayCat = getCatDisplayCategory(it);
                   return `
                     <tr>
                       <td><b>${escHtml(it.name || "")}</b></td>
                       <td>
                         <span class="cat-badge ${it.kind || ""}">
-                          ${it.kind === "labor" ? "Labor / Service" : it.kind === "part" ? "Part / Fluid" : escHtml(it.kind || "-")}
+                          ${escHtml(displayCat || it.kind || "-")}
                         </span>
                       </td>
                       <td class="r"><b>${P(it.price)}</b></td>
@@ -9642,7 +9721,7 @@ function getItemsBuilderHtml(context, options = {}) {
               class="item-cat-btn ${isLaborTab ? 'active' : ''}"
               onclick="setItemFormKind('${context}', 'labor')"
             >
-              Labor / Service
+              Service
             </button>
             <button
               type="button"
@@ -9950,7 +10029,7 @@ function getJobCardStageControlHtml(o) {
   let stageTitle = "";
   if (isAwaiting) stageTitle = "Stage: Awaiting Parts / Customer Approval";
   else if (isInProgress) stageTitle = "Stage 3: In Repair";
-  else if (isChecking) stageTitle = "Stage 4: Checking (Final QC)";
+  else if (isChecking) stageTitle = "Stage 4: Final Check (Final QC)";
   else if (isReady) stageTitle = "Stage 5: Ready for Billing";
   else if (isDone) stageTitle = "Stage: Completed";
 
@@ -9990,7 +10069,7 @@ function getJobCardStageControlHtml(o) {
         style="background:#2563EB"
         data-demo="true" onclick="showDemoNotice()"
       >
-        Repair Done -> Move to Stage 4: Checking →
+        Repair Done -> Move to Stage 4: Final Check →
       </button>
     `;
   } else if (isChecking) {
@@ -10016,7 +10095,7 @@ function getJobCardStageControlHtml(o) {
         style="background:#2563EB"
         data-demo="true" onclick="showDemoNotice()"
       >
-        Passed Checking -> Send to Transactions &amp; Billing →
+        Passed Final Check -> Send to Transactions &amp; Billing →
       </button>
     `;
   } else if (isReady) {
@@ -10200,9 +10279,9 @@ const SEEDED_BILL_ORDERS = [
 
 /**
  * Classifies a transaction record into a mutually exclusive payment status category:
- * "pending" | "balance" | "completed", or null if not countable (cancelled/reversed/voided).
+ * "pending" | "completed", or null if not countable (cancelled/reversed/voided).
  * @param {Object} t - Transaction or work order record.
- * @returns {"pending"|"balance"|"completed"|null} Payment status category.
+ * @returns {"pending"|"completed"|null} Payment status category.
  */
 function getTxnCategory(t) {
   if (!t || !isCountableJob(t)) return null;
@@ -10211,30 +10290,26 @@ function getTxnCategory(t) {
   const advances = (typeof t.advances === "number" && !isNaN(t.advances)) ? t.advances : (Number(t.advances) || 0);
   const due = Math.max(0, total - advances);
 
-  // b. "completed": balance due is 0 or less (fully paid), or marked Completed
+  // "completed": balance due is 0 or less (fully paid), or marked Completed
   if (t.st === "Completed" || due <= 0) {
     return "completed";
   }
 
-  // c. "balance" (Pending with Balance): not completed, advance paid > 0, and balance due > 0
-  if (advances > 0 && due > 0) {
-    return "balance";
-  }
-
-  // d. "pending": everything else countable (nothing paid yet, amount due > 0 or TBD/0)
+  // "pending": all other countable transactions (unpaid or partial/advance paid with balance due)
   return "pending";
 }
 
 /**
  * Filters seeded billing orders based on active filter chip and search query.
  * Uses getTxnCategory(o) for mutually exclusive grouping.
- * @param {string} [filter=billFilter] - "all" | "pending" | "balance" | "completed".
+ * @param {string} [filter=billFilter] - "all" | "pending" | "completed".
  * @param {boolean} [includeSearch=true] - Whether to apply live search query.
  * @returns {Array<Object>} Filtered billing orders.
  */
 function getFilteredBillOrders(filter = billFilter, includeSearch = true) {
-  if (filter === "adv" || filter === "advances") filter = "balance";
-  if (filter === "final" || filter === "settlement") filter = "pending";
+  if (filter === "adv" || filter === "advances" || filter === "balance" || filter === "final" || filter === "settlement") {
+    filter = "pending";
+  }
   if (filter === "done") filter = "completed";
 
   const q = includeSearch ? billSearch.trim().toLowerCase().replace(/\s+/g, " ") : "";
@@ -10324,12 +10399,11 @@ function clearBillSearch() {
 const BILL_CHIPS = [
   { key: "all", label: "All", modifier: "all" },
   { key: "pending", label: "Pending", modifier: "pending" },
-  { key: "balance", label: "Pending with Balance", modifier: "balance" },
   { key: "completed", label: "Completed Transactions", modifier: "completed" }
 ];
 
 /**
- * Updates class, aria-pressed, checkmark, and count on all four Transactions & Billing filter chips.
+ * Updates class, aria-pressed, checkmark, and count on all three Transactions & Billing filter chips.
  */
 function updateBillChipsDom() {
   let allFound = true;
@@ -10357,12 +10431,14 @@ function updateBillChipsDom() {
 /**
  * Sets active filter chip tab in Transactions & Billing.
  * Updates the chip row and the results container, but never the search input.
- * @param {"all"|"pending"|"balance"|"completed"} f - Filter key.
+ * @param {"all"|"pending"|"completed"} f - Filter key.
  */
 function setBillFilter(f) {
-  if (f === "adv" || f === "advances") f = "balance";
-  if (f === "final" || f === "settlement") f = "pending";
+  if (f === "adv" || f === "advances" || f === "balance" || f === "final" || f === "settlement") {
+    f = "pending";
+  }
   if (f === "done") f = "completed";
+  if (f !== "all" && f !== "pending" && f !== "completed") f = "all";
   billFilter = f;
   updateBillChipsDom();
   const resEl = $("bill-results");
@@ -10674,12 +10750,11 @@ function setReportPeriod(period) {
 }
 
 /**
- * Computes staff revenue and completed jobs breakdown for selected report period.
+ * Computes staff completed jobs breakdown for selected report period.
  * Excludes cancelled, reversed, and deleted jobs.
  * Slices are capped at 5: top 4 staff + "Other" (if > 4).
- * Staff with 0 revenue are placed in unrecorded/footnote.
  * @param {string} [period=reportPeriod]
- * @returns {{ slices: Array<{ name: string, jobs: number, revenue: number, pct: number, color: string }>, unrecorded: { jobs: number, revenue: number }, totalRevenue: number }}
+ * @returns {{ slices: Array<{ name: string, jobs: number, pct: number, color: string }>, unrecorded: { jobs: number }, totalJobs: number }}
  */
 function getStaffPerformance(period = reportPeriod) {
   const countableWos = (Array.isArray(D.wo) ? D.wo : []).filter((o) => {
@@ -10692,39 +10767,28 @@ function getStaffPerformance(period = reportPeriod) {
 
   const staffMap = new Map();
   let unrecordedJobs = 0;
-  let unrecordedRevenue = 0;
 
   countableWos.forEach((o) => {
     const rawMech = typeof o.mech === "string" ? o.mech.trim() : "";
-    const rev = (o.pay && typeof o.pay.amount === "number") ? o.pay.amount : getOrderTotals(o).total;
     if (!rawMech || rawMech.toLowerCase() === "not recorded" || rawMech.toLowerCase() === "unassigned") {
       unrecordedJobs += 1;
-      unrecordedRevenue += rev;
       return;
     }
     if (!staffMap.has(rawMech)) {
-      staffMap.set(rawMech, { name: rawMech, jobs: 0, revenue: 0 });
+      staffMap.set(rawMech, { name: rawMech, jobs: 0 });
     }
-    const entry = staffMap.get(rawMech);
-    entry.jobs += 1;
-    entry.revenue += rev;
+    staffMap.get(rawMech).jobs += 1;
   });
-
-  let totalRevenue = 0;
-  staffMap.forEach((s) => {
-    totalRevenue += s.revenue;
-  });
-  totalRevenue += unrecordedRevenue;
 
   const activeStaff = [];
+  let totalJobs = 0;
   staffMap.forEach((s) => {
-    if (s.revenue > 0) {
+    if (s.jobs > 0) {
       activeStaff.push(s);
-    } else {
-      unrecordedJobs += s.jobs;
+      totalJobs += s.jobs;
     }
   });
-  activeStaff.sort((a, b) => b.revenue - a.revenue || a.name.localeCompare(b.name));
+  activeStaff.sort((a, b) => b.jobs - a.jobs || a.name.localeCompare(b.name));
 
   const sliceColors = [
     "var(--chart-1)",
@@ -10738,8 +10802,7 @@ function getStaffPerformance(period = reportPeriod) {
     slices = activeStaff.map((s, idx) => ({
       name: s.name,
       jobs: s.jobs,
-      revenue: s.revenue,
-      pct: totalRevenue > 0 ? Math.round((s.revenue / totalRevenue) * 100) : 0,
+      pct: totalJobs > 0 ? Math.round((s.jobs / totalJobs) * 100) : 0,
       color: sliceColors[idx] || "var(--chart-other)"
     }));
   } else {
@@ -10748,22 +10811,18 @@ function getStaffPerformance(period = reportPeriod) {
       slices.push({
         name: s.name,
         jobs: s.jobs,
-        revenue: s.revenue,
-        pct: totalRevenue > 0 ? Math.round((s.revenue / totalRevenue) * 100) : 0,
+        pct: totalJobs > 0 ? Math.round((s.jobs / totalJobs) * 100) : 0,
         color: sliceColors[i]
       });
     }
     let otherJobs = 0;
-    let otherRevenue = 0;
     for (let i = 4; i < activeStaff.length; i++) {
       otherJobs += activeStaff[i].jobs;
-      otherRevenue += activeStaff[i].revenue;
     }
     slices.push({
       name: "Other",
       jobs: otherJobs,
-      revenue: otherRevenue,
-      pct: totalRevenue > 0 ? Math.round((otherRevenue / totalRevenue) * 100) : 0,
+      pct: totalJobs > 0 ? Math.round((otherJobs / totalJobs) * 100) : 0,
       color: "var(--chart-other)"
     });
   }
@@ -10771,33 +10830,32 @@ function getStaffPerformance(period = reportPeriod) {
   return {
     slices,
     unrecorded: {
-      jobs: unrecordedJobs,
-      revenue: unrecordedRevenue
+      jobs: unrecordedJobs
     },
-    totalRevenue
+    totalJobs
   };
 }
 
 /**
  * Builds HTML for the Staff Performance card:
- * Left: Donut chart showing revenue share per staff member with center total.
- * Right: Compact breakdown table with matching colored dots.
- * Footnote: Unrecorded staff with 0 jobs and ₱0.
+ * Left: Donut chart showing job share per staff member with center total jobs.
+ * Right: Compact breakdown table (Staff and Jobs) with matching colored dots.
+ * Footnote: Unrecorded staff jobs count.
  * @returns {string} HTML string.
  */
 function renderStaffPerformanceCard() {
   const data = getStaffPerformance(reportPeriod);
-  const { slices, unrecorded, totalRevenue } = data;
+  const { slices, unrecorded, totalJobs } = data;
 
   let donutSvgHtml = "";
-  if (totalRevenue === 0 || !slices.length) {
+  if (totalJobs === 0 || !slices.length) {
     donutSvgHtml = `
       <div class="rpt-donut-wrap">
-        <svg viewBox="0 0 160 160" width="160" height="160" class="rpt-donut-svg" role="img" aria-label="No revenue in this period">
+        <svg viewBox="0 0 160 160" width="160" height="160" class="rpt-donut-svg" role="img" aria-label="No jobs in this period">
           <circle cx="80" cy="80" r="54" fill="none" stroke="var(--chart-other)" stroke-width="16"></circle>
-          <text x="80" y="74" text-anchor="middle" font-size="16" font-weight="700" fill="var(--text)">₱0</text>
+          <text x="80" y="74" text-anchor="middle" font-size="16" font-weight="700" fill="var(--text)">0</text>
           <text x="80" y="89" text-anchor="middle" font-size="10" font-weight="600" fill="var(--text-muted)">
-            <tspan x="80" dy="0">No revenue in</tspan>
+            <tspan x="80" dy="0">No jobs in</tspan>
             <tspan x="80" dy="12">this period</tspan>
           </text>
         </svg>
@@ -10807,25 +10865,25 @@ function renderStaffPerformanceCard() {
     const C = 2 * Math.PI * 54;
     let accumulatedOffset = 0;
     const sliceCircles = slices.map((s) => {
-      const share = totalRevenue > 0 ? (s.revenue / totalRevenue) : 0;
+      const share = totalJobs > 0 ? (s.jobs / totalJobs) : 0;
       const dash = share * C;
       const gap = C - dash;
       const offset = accumulatedOffset;
       accumulatedOffset += dash;
       const safeName = escHtml(s.name);
-      const safeRev = "₱" + Math.round(s.revenue).toLocaleString();
-      const tooltip = `${safeName}: ${safeRev} (${s.pct}%)`;
+      const jobLabel = s.jobs === 1 ? "job" : "jobs";
+      const tooltip = `${safeName}: ${s.jobs} ${jobLabel} (${s.pct}%)`;
       return `<circle cx="80" cy="80" r="54" fill="none" stroke="${s.color}" stroke-width="16" stroke-dasharray="${dash.toFixed(2)} ${gap.toFixed(2)}" stroke-dashoffset="${(-offset).toFixed(2)}" transform="rotate(-90 80 80)"><title>${tooltip}</title></circle>`;
     }).join("");
 
-    const ariaDesc = "Staff revenue share: " + slices.map((s) => `${s.name} ${s.pct}%`).join(", ");
+    const ariaDesc = "Staff job share: " + slices.map((s) => `${s.name} ${s.jobs} ${s.jobs === 1 ? "job" : "jobs"} (${s.pct}%)`).join(", ");
 
     donutSvgHtml = `
       <div class="rpt-donut-wrap">
         <svg viewBox="0 0 160 160" width="160" height="160" class="rpt-donut-svg" role="img" aria-label="${escHtml(ariaDesc)}">
           ${sliceCircles}
-          <text x="80" y="76" text-anchor="middle" font-size="15" font-weight="700" fill="var(--text)">₱${Math.round(totalRevenue).toLocaleString()}</text>
-          <text x="80" y="93" text-anchor="middle" font-size="11" font-weight="600" fill="var(--text-muted)">Total</text>
+          <text x="80" y="76" text-anchor="middle" font-size="18" font-weight="700" fill="var(--text)">${totalJobs}</text>
+          <text x="80" y="93" text-anchor="middle" font-size="11" font-weight="600" fill="var(--text-muted)">Jobs</text>
         </svg>
       </div>
     `;
@@ -10833,7 +10891,7 @@ function renderStaffPerformanceCard() {
 
   let tableRowsHtml = "";
   if (!slices.length) {
-    tableRowsHtml = `<tr><td colspan="3" style="text-align:center;color:var(--text-muted);padding:24px 0">No revenue in this period</td></tr>`;
+    tableRowsHtml = `<tr><td colspan="2" style="text-align:center;color:var(--text-muted);padding:24px 0">No jobs in this period</td></tr>`;
   } else {
     tableRowsHtml = slices.map((s) => `
       <tr>
@@ -10844,14 +10902,13 @@ function renderStaffPerformanceCard() {
           </span>
         </td>
         <td class="r" style="font-weight:600">${s.jobs}</td>
-        <td class="r" style="font-weight:700">₱${Math.round(s.revenue).toLocaleString()}</td>
       </tr>
     `).join("");
   }
 
   const footnoteHtml = `
     <div class="rpt-footnote">
-      Not recorded: ${unrecorded.jobs} jobs · ₱${Math.round(unrecorded.revenue).toLocaleString()}
+      Not recorded: ${unrecorded.jobs} ${unrecorded.jobs === 1 ? "job" : "jobs"}
     </div>
   `;
 
@@ -10871,7 +10928,6 @@ function renderStaffPerformanceCard() {
               <tr>
                 <th>Staff</th>
                 <th class="r">Jobs</th>
-                <th class="r">Revenue</th>
               </tr>
             </thead>
             <tbody>
@@ -12537,7 +12593,7 @@ function getPosGridHtml() {
     >
       <div>
         <span class="cat-badge ${it.kind}">
-          ${it.kind === 'labor' ? 'Labor' : 'Part'}
+          ${it.kind === "labor" ? "Labor" : escHtml(getCatDisplayCategory(it) || "Part")}
         </span>
         <div class="pos-tile-name">${escHtml(it.name)}</div>
       </div>
@@ -12596,7 +12652,7 @@ function getPosRightPanelHtml() {
         <div class="pos-cart-line" id="pos-cart-line-1">
           <div class="pos-cart-line-top">
             <div style="flex:1;min-width:0;display:flex;align-items:center;flex-wrap:gap;gap:4px">
-              <span class="cat-badge part">Part</span>
+              <span class="cat-badge part">${escHtml(getCatDisplayCategory({ kind: "part", name: "Engine Oil 10W-40 4T (1L)" }))}</span>
               <b style="font-size:13px;color:var(--text-primary)">Engine Oil 10W-40 4T (1L)</b>
             </div>
             <button type="button" class="pos-line-del-btn" data-demo="true" onclick="showDemoNotice()" title="Remove item">✕</button>

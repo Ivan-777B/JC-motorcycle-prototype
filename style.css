@@ -129,13 +129,6 @@
   --bill-chip-all-sel-bg:     #1E293B;
   --bill-chip-all-sel-text:   #FFFFFF;
 
-  --bill-chip-adv-bg:         #FFF7ED;
-  --bill-chip-adv-border:     #FED7AA;
-  --bill-chip-adv-text:       #C2410C;
-  --bill-chip-adv-hover-bg:   #FFEDD5;
-  --bill-chip-adv-sel-bg:     #EA580C;
-  --bill-chip-adv-sel-text:   #FFFFFF;
-
   --bill-chip-final-bg:       #FAF5FF;
   --bill-chip-final-border:   #E9D5FF;
   --bill-chip-final-text:     #7E22CE;
@@ -3412,22 +3405,6 @@ body.logged-in .login-screen {
   background: var(--bill-chip-final-sel-bg) !important;
   border-color: var(--bill-chip-final-sel-bg) !important;
   color: var(--bill-chip-final-sel-text) !important;
-}
-
-/* Pending with Balance */
-.bill-chip--balance {
-  background: var(--bill-chip-adv-bg);
-  border-color: var(--bill-chip-adv-border);
-  color: var(--bill-chip-adv-text);
-}
-.bill-chip--balance:hover:not(.is-selected) {
-  background: var(--bill-chip-adv-hover-bg);
-  color: var(--bill-chip-adv-text);
-}
-.bill-chip--balance.is-selected {
-  background: var(--bill-chip-adv-sel-bg) !important;
-  border-color: var(--bill-chip-adv-sel-bg) !important;
-  color: var(--bill-chip-adv-sel-text) !important;
 }
 
 /* Completed Transactions */
