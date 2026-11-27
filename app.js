@@ -5762,6 +5762,107 @@ function getDashPendingSettlementHtml(pendingPaymentJobs) {
 }
 
 /**
+ * Active section tab on the Admin Dashboard: "attention" | "sales".
+ * Lives only in memory (never stored) and resets to "attention" on dashboard open.
+ */
+let dashTab = "attention";
+
+/**
+ * Builds HTML for the selected Admin Dashboard tab panel by calling existing card builders.
+ * Only renders the two cards belonging to the active tab inside .dash-grid-2col.
+ * @param {"attention"|"sales"} tab - Active dashboard tab key.
+ * @param {Array<Object>} [countableWos] - Precomputed countable work orders.
+ * @param {Array<Object>} [pendingPaymentJobs] - Precomputed Ready for Pickup jobs.
+ * @returns {string} HTML string for the selected panel.
+ */
+function getDashTabPanelHtml(tab, countableWos, pendingPaymentJobs) {
+  const wos = Array.isArray(countableWos)
+    ? countableWos
+    : (Array.isArray(D.wo) ? D.wo : []).filter(isCountableJob);
+  const readyJobs = Array.isArray(pendingPaymentJobs)
+    ? pendingPaymentJobs
+    : wos.filter((o) => o.st == "Ready for Pickup");
+
+  if (tab === "sales") {
+    return `
+      <div class="dash-grid-2col">
+        ${getDashTodaySalesHtml()}
+        ${getDashMechanicFloorStatusHtml(wos)}
+      </div>
+    `;
+  }
+  return `
+    <div class="dash-grid-2col">
+      ${getDashAttentionRequiredHtml(wos)}
+      ${getDashPendingSettlementHtml(readyJobs)}
+    </div>
+  `;
+}
+
+/**
+ * Switches the active Admin Dashboard tab in place without re-rendering KPIs or scrolling.
+ * Updates both tab buttons' class, aria-selected, and tabindex strictly from dashTab.
+ * @param {"attention"|"sales"} tab - Target tab key.
+ */
+function setDashTab(tab) {
+  dashTab = tab === "sales" ? "sales" : "attention";
+  const isAttention = dashTab === "attention";
+  const btnAttention = $("dash-tab-btn-attention");
+  const btnSales = $("dash-tab-btn-sales");
+  const panel = $("dash-tab-panel");
+
+  if (btnAttention) {
+    btnAttention.classList.toggle("active", isAttention);
+    btnAttention.setAttribute("aria-selected", isAttention ? "true" : "false");
+    btnAttention.setAttribute("tabindex", isAttention ? "0" : "-1");
+  }
+  if (btnSales) {
+    btnSales.classList.toggle("active", !isAttention);
+    btnSales.setAttribute("aria-selected", !isAttention ? "true" : "false");
+    btnSales.setAttribute("tabindex", !isAttention ? "0" : "-1");
+  }
+  if (panel) {
+    panel.setAttribute("aria-labelledby", isAttention ? "dash-tab-btn-attention" : "dash-tab-btn-sales");
+    panel.innerHTML = getDashTabPanelHtml(dashTab);
+  }
+}
+
+/**
+ * Handles keyboard navigation for the Admin Dashboard two-button tab bar.
+ * ArrowLeft / ArrowRight move between tabs, Home / End jump to first / last, Enter / Space select.
+ * @param {KeyboardEvent} e - Keydown event.
+ */
+function handleDashTabKeydown(e) {
+  if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+    e.preventDefault();
+    const nextTab = dashTab === "attention" ? "sales" : "attention";
+    setDashTab(nextTab);
+    const targetBtn = $(`dash-tab-btn-${nextTab}`);
+    if (targetBtn) targetBtn.focus();
+  } else if (e.key === "Home") {
+    e.preventDefault();
+    setDashTab("attention");
+    const btn = $("dash-tab-btn-attention");
+    if (btn) btn.focus();
+  } else if (e.key === "End") {
+    e.preventDefault();
+    setDashTab("sales");
+    const btn = $("dash-tab-btn-sales");
+    if (btn) btn.focus();
+  } else if (e.key === "Enter" || e.key === " ") {
+    e.preventDefault();
+    const target = e.currentTarget;
+    if (target && target.id === "dash-tab-btn-sales") {
+      setDashTab("sales");
+      target.focus();
+    } else if (target && target.id === "dash-tab-btn-attention") {
+      setDashTab("attention");
+      target.focus();
+    }
+  }
+}
+
+/**
  * Opens Transactions & Billing with the target work order or transaction invoice opened.
  * @param {string} jobId - Work order or transaction record ID.
  */
@@ -6900,6 +7001,7 @@ const R = {
     });
 
     const roleLabel = u ? (ROLES[u.activeRole]?.label || u.activeRole) : "Admin";
+    dashTab = "attention";
 
     return `
       <div class="card top"><div><h1>Welcome back</h1><p>${roleLabel} | ${d}</p></div><span class="pill">● Saved on this device</span></div>
@@ -6908,16 +7010,42 @@ const R = {
 
       ${getDashQuickActionsHtml(unassignedCount, awaitingCount, { isMechanic: false })}
 
-      <!-- Middle Row: Attention Required & Mechanic Floor Status (2 columns desktop, 1 mobile) -->
-      <div class="dash-grid-2col">
-        ${getDashAttentionRequiredHtml(countableWos)}
-        ${getDashMechanicFloorStatusHtml(countableWos)}
+      <!-- Admin Dashboard Section Switcher -->
+      <div class="tab-switch-bar dash-tab-bar" role="tablist" aria-label="Dashboard sections">
+        <button
+          type="button"
+          id="dash-tab-btn-attention"
+          class="tab-switch-btn active"
+          role="tab"
+          aria-selected="true"
+          aria-controls="dash-tab-panel"
+          tabindex="0"
+          onclick="setDashTab('attention')"
+          onkeydown="handleDashTabKeydown(event)"
+        >
+          Needs Attention
+        </button>
+        <button
+          type="button"
+          id="dash-tab-btn-sales"
+          class="tab-switch-btn"
+          role="tab"
+          aria-selected="false"
+          aria-controls="dash-tab-panel"
+          tabindex="-1"
+          onclick="setDashTab('sales')"
+          onkeydown="handleDashTabKeydown(event)"
+        >
+          Sales &amp; Mechanics
+        </button>
       </div>
 
-      <!-- Bottom Row: Today's Sales & Ready for Pickup / Pending Settlement (2 columns desktop, 1 mobile) -->
-      <div class="dash-grid-2col">
-        ${getDashTodaySalesHtml()}
-        ${getDashPendingSettlementHtml(pendingPaymentJobs)}
+      <div
+        id="dash-tab-panel"
+        role="tabpanel"
+        aria-labelledby="dash-tab-btn-attention"
+      >
+        ${getDashTabPanelHtml(dashTab, countableWos, pendingPaymentJobs)}
       </div>
     `;
   },
