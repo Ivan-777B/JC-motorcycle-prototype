@@ -10591,8 +10591,8 @@ body.is-mobile .svc-job-card-btn,
   }
 }
 
-/* Tablet range (600px-899px): let 4-item grids fill 4 columns cleanly with no orphan slot */
-@media (min-width: 600px) and (max-width: 899px) {
+/* Tablet range (641px-899px): let 4-item grids fill 4 columns cleanly with no orphan slot */
+@media (min-width: 641px) and (max-width: 899px) {
   .dash-view .stats.dash-kpi-4col,
   .dash-view .dash-quick-actions:not(.mdash-tiles),
   .dash-view .sys-nav-tiles {
@@ -10600,12 +10600,65 @@ body.is-mobile .svc-job-card-btn,
   }
 }
 
-/* Phones (< 600px): odd last KPI card or tile spans full row so no half-empty slot remains */
-@media (max-width: 599px) {
+/* Phone view (<= 640px): exact 2-column KPI & Quick Action grids, compact sizing, odd last card full-width */
+@media (max-width: 640px) {
+  .dash-view .stats,
+  .dash-view .stats.dash-kpi-4col,
+  .dash-view .stats.mdash-stats,
+  .dash-view .dash-quick-actions,
+  .dash-view .dash-quick-actions.mdash-tiles,
+  .dash-view .sys-nav-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 10px;
+  }
+
   .dash-view .stats > .st:last-child:nth-child(odd),
   .dash-view .dash-quick-actions > .dash-qa-btn:last-child:nth-child(odd),
   .dash-view .sys-nav-tiles > .sys-nav-tile:last-child:nth-child(odd) {
     grid-column: 1 / -1;
+  }
+
+  .dash-view .st {
+    padding: 10px 11px;
+    gap: 8px;
+  }
+
+  .dash-view .st .ic,
+  .dash-view .stats .st .ic,
+  .dash-view .card.st .ic {
+    width: 30px;
+    height: 30px;
+    min-width: 30px;
+    min-height: 30px;
+  }
+
+  .dash-view .st b {
+    font-size: clamp(16px, 4.8vw, 21px);
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .dash-view .st small {
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+  }
+
+  .dash-view .dash-qa-btn,
+  .dash-view .sys-nav-tile {
+    padding: 10px;
+    gap: 8px;
+    min-height: 52px;
+  }
+
+  .dash-view .dash-qa-icon,
+  .dash-view .sys-nav-tile-icon {
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
   }
 }
 
