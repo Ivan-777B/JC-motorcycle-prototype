@@ -1430,12 +1430,6 @@ button.bell::after {
   }
 }
 
-@media (max-width: 600px) {
-  .dash-kpi-4col {
-    grid-template-columns: 1fr !important;
-  }
-}
-
 .dash-rev-sub {
   display: block;
   font-size: 11px;
@@ -1457,12 +1451,6 @@ button.bell::after {
 @media (max-width: 1024px) {
   .dash-quick-actions {
     grid-template-columns: repeat(2, 1fr);
-  }
-}
-
-@media (max-width: 600px) {
-  .dash-quick-actions {
-    grid-template-columns: 1fr;
   }
 }
 
@@ -2450,6 +2438,217 @@ tr:hover td {
 body.is-mobile .his-quick-fix-grid,
 .phone-frame .his-quick-fix-grid {
   grid-template-columns: 1fr !important;
+}
+
+/* Service History: Quick Fix Record Cards */
+.qf-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--bg-surface, #FFFFFF);
+  border: 1px solid var(--border, #E2E8F0);
+  border-radius: 12px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
+  box-sizing: border-box;
+  min-width: 0;
+}
+
+.qf-card.is-voided {
+  background: var(--bg-page, #F8FAFC);
+  opacity: 0.78;
+}
+
+.qf-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+}
+
+.qf-id-wrap {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.qf-id {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text, #0F172A);
+}
+
+.qf-date {
+  font-size: 11px;
+  color: var(--text-muted, #64748B);
+}
+
+.qf-total {
+  font-size: 14px;
+  font-weight: 800;
+  color: var(--text, #0F172A);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.qf-total.is-struck {
+  text-decoration: line-through;
+  color: var(--text-muted, #64748B);
+}
+
+.qf-row-type {
+  display: flex;
+  align-items: center;
+}
+
+.qf-type-badge {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.qf-items {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.qf-item-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  min-width: 0;
+}
+
+.qf-item-tag {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  flex-shrink: 0;
+}
+
+.qf-item-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text, #0F172A);
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: break-word;
+}
+
+.qf-card.is-voided .qf-item-name,
+.qf-card.is-voided .qf-item-price {
+  color: var(--text-muted, #64748B);
+}
+
+.qf-item-price {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #0F172A);
+  white-space: nowrap;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+
+.qf-more-btn {
+  all: unset;
+  box-sizing: border-box;
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 4px 6px;
+  margin-left: -6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent, #2563EB);
+  cursor: pointer;
+}
+
+.qf-more-btn:hover {
+  background: var(--accent-soft, #EFF6FF);
+  text-decoration: underline;
+}
+
+.qf-more-btn:focus-visible {
+  outline: 2px solid var(--accent, #2563EB);
+  outline-offset: 2px;
+}
+
+.qf-void-reason {
+  font-size: 11.5px;
+  color: var(--danger, #DC2626);
+  font-style: italic;
+  overflow-wrap: break-word;
+}
+
+.qf-breakdown {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-muted, #64748B);
+  padding-top: 6px;
+  border-top: 1px solid var(--border, #E2E8F0);
+}
+
+.qf-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 8px;
+  border-top: 1px solid var(--border, #E2E8F0);
+}
+
+.qf-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted, #64748B);
+  min-width: 0;
+}
+
+.qf-marked-by b {
+  color: var(--text, #0F172A);
+  font-weight: 600;
+}
+
+.qf-method {
+  font-weight: 600;
+  color: var(--text-muted, #64748B);
+}
+
+.qf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.qf-action-btn {
+  min-height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.qf-void-btn {
+  color: var(--danger, #DC2626);
+}
+
+.qf-empty {
+  grid-column: 1 / -1;
+  padding: 16px;
+  color: var(--text-muted, #64748B);
 }
 
 .his-plate-btn {
@@ -6253,18 +6452,6 @@ body.logged-in .login-screen {
   color: var(--text-primary);
 }
 
-.pos-sale-row {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 10px 12px;
-  background: #FFFFFF;
-  border: 1px solid #E2E8F0;
-  border-radius: 8px;
-  margin-bottom: 6px;
-  font-size: 12px;
-}
-
 .pos-void-badge {
   display: inline-block;
   padding: 1px 6px;
@@ -8871,21 +9058,6 @@ body.is-mobile .audit-select {
   }
 }
 
-@media (max-width: 600px) {
-  .stats.mdash-stats {
-    grid-template-columns: 1fr !important;
-  }
-  .stats.mdash-stats > :nth-child(3) {
-    grid-column: auto;
-  }
-  .dash-quick-actions.mdash-tiles {
-    grid-template-columns: 1fr !important;
-  }
-  .dash-quick-actions.mdash-tiles > :nth-child(3) {
-    grid-column: auto;
-  }
-}
-
 .mobile-ui .stats.mdash-stats,
 [data-mobile] .stats.mdash-stats,
 body.is-mobile .stats.mdash-stats {
@@ -9289,12 +9461,6 @@ body.is-mobile .reports-grid {
   color: var(--text);
   line-height: 1.3;
   overflow-wrap: break-word;
-}
-
-@media (max-width: 899px) {
-  .sys-nav-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
 }
 
 .mobile-ui .sys-nav-tiles,
@@ -10174,6 +10340,273 @@ body.is-mobile .svc-job-card-btn,
 .phone-frame .svc-job-card-btn {
   min-height: 44px !important;
   width: 100% !important;
+}
+
+/* ==========================================================================
+   COMPACT DASHBOARD LAYOUT UNDER 900px (Admin, Mechanic, System Admin)
+   ========================================================================== */
+@media (max-width: 899px) {
+  body.logged-in main:has(> .dash-view) {
+    padding-top: calc(var(--app-header-h) + 12px);
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+    padding-right: max(12px, env(safe-area-inset-right, 0px));
+  }
+
+  .dash-view .card.top {
+    padding: 12px 14px;
+    margin-bottom: 10px;
+    gap: 8px;
+  }
+
+  .dash-view .card.top h1 {
+    font-size: 18px;
+    line-height: 1.25;
+  }
+
+  .dash-view .card.top p {
+    font-size: 12px;
+  }
+
+  .dash-view .card.top .pill {
+    padding: 4px 10px;
+    font-size: 11.5px;
+  }
+
+  /* Compact KPI Cards Grid (2 cols on phone, 3-4 cols on tablet) */
+  .dash-view .stats,
+  .dash-view .stats.dash-kpi-4col,
+  .dash-view .stats.mdash-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)) !important;
+    gap: 10px;
+    margin-bottom: 10px;
+    align-items: stretch;
+  }
+
+  .dash-view .stats.mdash-stats > :nth-child(3) {
+    grid-column: auto;
+  }
+
+  .dash-view .st {
+    padding: 12px;
+    gap: 10px;
+    align-items: flex-start;
+    height: 100%;
+    box-sizing: border-box;
+    font-size: 12px;
+    line-height: 1.3;
+    min-width: 0;
+  }
+
+  .dash-view .st > div {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .dash-view .st .ic,
+  .dash-view .stats .st .ic,
+  .dash-view .card.st .ic {
+    width: 32px;
+    height: 32px;
+    min-width: 32px;
+    min-height: 32px;
+    font-size: 15px;
+  }
+
+  .dash-view .st .ic svg {
+    width: 16px;
+    height: 16px;
+  }
+
+  .dash-view .st small {
+    font-size: 11px;
+    line-height: 1.25;
+    margin-bottom: 2px;
+  }
+
+  .dash-view .st b {
+    font-size: 22px;
+    line-height: 1.15;
+    margin-right: 4px;
+    display: inline-block;
+  }
+
+  .dash-view .dash-rev-sub {
+    font-size: 11px;
+    line-height: 1.3;
+    margin-top: 2px;
+    white-space: normal;
+    overflow-wrap: break-word;
+  }
+
+  /* Compact Quick Action & System Admin Navigation Tiles Grid */
+  .dash-view .dash-quick-actions,
+  .dash-view .dash-quick-actions.mdash-tiles,
+  .dash-view .sys-nav-tiles {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)) !important;
+    gap: 10px;
+    margin-bottom: 10px;
+    align-items: stretch;
+  }
+
+  .dash-view .dash-quick-actions.mdash-tiles > :nth-child(3) {
+    grid-column: auto;
+  }
+
+  .dash-view .dash-qa-btn,
+  .dash-view .sys-nav-tile {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    text-align: left;
+    gap: 10px;
+    min-height: 56px;
+    height: 100%;
+    padding: 10px 12px;
+    box-sizing: border-box;
+    min-width: 0;
+  }
+
+  .dash-view .dash-qa-icon,
+  .dash-view .sys-nav-tile-icon {
+    width: 36px;
+    height: 36px;
+    min-width: 36px;
+    min-height: 36px;
+    border-radius: 9px;
+  }
+
+  .dash-view .dash-qa-icon svg,
+  .dash-view .sys-nav-tile-icon svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .dash-view .dash-qa-label,
+  .dash-view .sys-nav-tile-label {
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1.25;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+  }
+
+  .dash-view .dash-qa-hint {
+    font-size: 11px;
+    line-height: 1.25;
+    margin-top: 2px;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+    overflow-wrap: break-word;
+  }
+
+  /* Tab bar and cards under the tabs */
+  .dash-view .dash-tab-bar {
+    margin-top: 0;
+    margin-bottom: 10px;
+  }
+
+  .dash-view .dash-grid-2col {
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+
+  .dash-view .dash-panel {
+    padding: 12px;
+  }
+
+  .dash-view .dash-panel-header {
+    margin-bottom: 10px;
+    gap: 8px;
+  }
+
+  .dash-view .dash-panel-body {
+    gap: 8px;
+  }
+
+  .dash-view .dash-list-row,
+  .dash-view .dash-unassigned-row {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .dash-view .dash-action-btn {
+    min-height: 40px;
+    font-size: 13px;
+    padding: 0 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .dash-view .dash-view-all {
+    min-height: 40px;
+    padding: 0 6px;
+    display: inline-flex;
+    align-items: center;
+    font-size: 13px;
+  }
+
+  .dash-view .dash-panel .bd,
+  .dash-view .dash-reason-tag,
+  .dash-view .dash-badge-busy,
+  .dash-view .dash-badge-free,
+  .dash-view .dash-badge-unassigned,
+  .dash-view .mech-job-card .bd {
+    font-size: 10.5px;
+  }
+
+  .dash-view .dash-model,
+  .dash-view .dash-customer,
+  .dash-view .dash-summary-line,
+  .dash-view .dash-mechanic-jobs {
+    max-width: 100%;
+  }
+
+  /* Mechanic My Jobs card tightening */
+  .dash-view .hd.mech-my-jobs-hd {
+    padding: 12px;
+  }
+
+  .dash-view .mech-my-jobs-body {
+    padding: 12px;
+    gap: 14px;
+  }
+
+  .dash-view .mech-section-divider {
+    margin: 8px 0 10px 0;
+  }
+
+  .dash-view .mech-jobs-grid {
+    gap: 8px;
+  }
+
+  .dash-view .rep-card.mech-job-card {
+    padding: 12px;
+  }
+}
+
+/* Tablet range (600px-899px): let 4-item grids fill 4 columns cleanly with no orphan slot */
+@media (min-width: 600px) and (max-width: 899px) {
+  .dash-view .stats.dash-kpi-4col,
+  .dash-view .dash-quick-actions:not(.mdash-tiles),
+  .dash-view .sys-nav-tiles {
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)) !important;
+  }
+}
+
+/* Phones (< 600px): odd last KPI card or tile spans full row so no half-empty slot remains */
+@media (max-width: 599px) {
+  .dash-view .stats > .st:last-child:nth-child(odd),
+  .dash-view .dash-quick-actions > .dash-qa-btn:last-child:nth-child(odd),
+  .dash-view .sys-nav-tiles > .sys-nav-tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
 }
 
 

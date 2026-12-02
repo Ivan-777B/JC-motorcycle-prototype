@@ -3139,8 +3139,20 @@ function getJobNumber(o) {
    ========================================================== */
 
 /**
+ * Returns the user-facing display label for a stored work order status without altering ST or saved values.
+ * Maps "Ready for Pickup" -> "Complete" and "Checking" -> "Final Check".
+ * @param {string} s - Stored status string.
+ * @returns {string} Display label.
+ */
+function getStatusDisplayLabel(s) {
+  if (s === "Ready for Pickup") return "Complete";
+  if (s === "Checking") return "Final Check";
+  return s || "";
+}
+
+/**
  * Builds an HTML status badge for a work order status.
- * Displays "READY FOR BILLING" for "Ready for Pickup" and "FINAL CHECK" for "Checking".
+ * Routes display names through getStatusDisplayLabel(s) ("Complete" for "Ready for Pickup", "Final Check" for "Checking").
  * @param {string} s - Status string.
  * @returns {string} HTML span element string.
  */
@@ -3148,10 +3160,7 @@ const badge = (s) => {
   if (s === "Cancelled") {
     return `<span class="badge-cancelled">CANCELLED</span>`;
   }
-  const label =
-    s === "Ready for Pickup" ? "READY FOR BILLING" :
-    s === "Checking" ? "FINAL CHECK" :
-    (s || "").toUpperCase();
+  const label = getStatusDisplayLabel(s).toUpperCase();
   return `<span class="bd ${cls(s)}">${escHtml(label)}</span>`;
 };
 
@@ -4307,7 +4316,12 @@ const RECENT_QUICK_FIX_RECORDS = [
     jo: "QL-0012",
     date: "Nov 17, 2026 · 10:30 AM",
     staff: "Pedro Reyes",
+    mode: "Labor Only",
     items: "2 items · Change Oil, Tune-up",
+    lineItems: [
+      { name: "Change Oil", kind: "labor", price: 150 },
+      { name: "Engine Tune-up", kind: "labor", price: 350 }
+    ],
     amount: "₱500.00",
     method: "Cash",
     receiptId: "w-bill-4",
@@ -4318,7 +4332,13 @@ const RECENT_QUICK_FIX_RECORDS = [
     jo: "QL-0011",
     date: "Nov 16, 2026 · 03:15 PM",
     staff: "Maria Santos",
+    mode: "Labor + Parts",
     items: "3 items · Change Oil, Tune-up, Oil Filter",
+    lineItems: [
+      { name: "Change Oil", kind: "labor", price: 150 },
+      { name: "Engine Tune-up", kind: "labor", price: 350 },
+      { name: "Oil Filter", kind: "part", price: 180 }
+    ],
     amount: "₱680.00",
     method: "GCash",
     receiptId: "w-bill-4",
@@ -4329,6 +4349,9 @@ const RECENT_QUICK_FIX_RECORDS = [
     jo: "QL-0010",
     date: "Nov 16, 2026 · 11:20 AM",
     staff: "Jose Rizal",
+    lineItems: [
+      { name: "Engine Tune-up", kind: "labor", price: 350 }
+    ],
     reason: "Customer cancelled",
     amount: "₱350.00",
     method: "Cash",
@@ -4337,58 +4360,258 @@ const RECENT_QUICK_FIX_RECORDS = [
   }
 ];
 
+/** In-memory set of expanded Quick Fix card IDs in Service History. */
+const expandedQuickFixIds = new Set();
+
 /**
- * Builds HTML for a single recent quick fix card.
+ * Safely parses a numeric or peso-formatted amount, returning 0 instead of NaN.
+ * @param {number|string|null|undefined} val
+ * @returns {number}
+ */
+function parseQuickFixAmount(val) {
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  if (typeof val === "string") {
+    const cleaned = val.replace(/[^0-9.-]/g, "");
+    const n = Number(cleaned);
+    return Number.isFinite(n) ? n : 0;
+  }
+  return 0;
+}
+
+/**
+ * Returns normalized item rows [{ name, kind, price }] for a Quick Fix record without mutating saved data.
+ * Supports structured arrays (lineItems / items) and legacy string item summaries.
+ * @param {Object} record
+ * @returns {Array<{ name: string, kind: "labor"|"part", price: number }>}
+ */
+function getQuickFixLineItems(record) {
+  if (!record || typeof record !== "object") return [];
+  const rawArr = Array.isArray(record.lineItems)
+    ? record.lineItems
+    : (Array.isArray(record.items) ? record.items : null);
+
+  if (rawArr) {
+    return rawArr.map((it) => {
+      if (typeof it === "string") {
+        return { name: it.trim() || "Quick fix item", kind: "labor", price: 0 };
+      }
+      const rawKind = String((it && (it.kind || it.type || it.category)) || "").toLowerCase();
+      const kind = (rawKind === "part" || rawKind === "parts" || rawKind === "fluid" || rawKind === "pt")
+        ? "part"
+        : "labor";
+      const qty = parseQuickFixAmount(it && it.qty !== undefined ? it.qty : 1) || 1;
+      const unit = parseQuickFixAmount(it && (it.price !== undefined ? it.price : (it.amount !== undefined ? it.amount : it.a)));
+      const linePrice = (it && it.lineTotal !== undefined)
+        ? parseQuickFixAmount(it.lineTotal)
+        : (it && it.qty !== undefined ? unit * qty : unit);
+      return {
+        name: String((it && (it.name || it.label || it.n)) || "Quick fix item"),
+        kind,
+        price: Number.isFinite(linePrice) ? linePrice : 0
+      };
+    });
+  }
+
+  if (typeof record.items === "string" && record.items.trim()) {
+    const cleaned = record.items.replace(/^\d+\s*items?\s*[·•-]\s*/i, "");
+    return cleaned
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((name) => ({ name, kind: "labor", price: 0 }));
+  }
+
+  return [];
+}
+
+/**
+ * Resolves the display type ("Labor Only" or "Labor + Parts") for a Quick Fix record without mutating it.
+ * Old records without a saved mode infer "Labor + Parts" when any item is a Part, otherwise "Labor Only".
+ * @param {Object} record
+ * @param {Array<{ kind: string }>} lineItems
+ * @returns {"Labor Only"|"Labor + Parts"}
+ */
+function getQuickFixTypeLabel(record, lineItems) {
+  const savedMode = String((record && (record.mode || record.subtype || record.jobType)) || "").trim().toLowerCase();
+  if (savedMode === "labor + parts" || savedMode === "laborparts" || savedMode === "labor_parts") {
+    return "Labor + Parts";
+  }
+  if (savedMode === "labor only" || savedMode === "labor" || savedMode === "labor_only") {
+    return "Labor Only";
+  }
+  const hasPart = Array.isArray(lineItems) && lineItems.some((it) => it && it.kind === "part");
+  return hasPart ? "Labor + Parts" : "Labor Only";
+}
+
+/**
+ * Returns the combined list of Quick Fix records for Service History (live Quick Labor sales + static records).
+ * Keeps existing sort order and count when D.sales has no Quick Labor entries.
+ * @returns {Array<Object>}
+ */
+function getRecentQuickFixRecords() {
+  const liveSales = (typeof D !== "undefined" && D && Array.isArray(D.sales))
+    ? D.sales
+        .filter((s) => s && (s.type === "QUICK LABOR" || s.type === "Labor" || Boolean(s.isLabor)))
+        .slice()
+        .sort((a, b) => String(b.at || b.date || "").localeCompare(String(a.at || a.date || "")))
+        .map((s, idx) => ({
+          id: String(s.id || `ql-live-${idx}`),
+          jo: String(s.jo || s.txnId || s.id || `QL-${String(idx + 1).padStart(4, "0")}`),
+          date: s.dateDisplay || (s.at ? `${formatJobDate(s.at)} · ${formatJobTime(s.at) || ""}`.replace(/\s*·\s*$/, "") : String(s.date || "")),
+          staff: s.markedBy || s.staff || s.mech || "",
+          mode: s.mode || s.subtype || s.jobType || "",
+          items: s.items,
+          lineItems: Array.isArray(s.lineItems) ? s.lineItems : (Array.isArray(s.items) ? s.items : undefined),
+          amount: s.amount !== undefined ? s.amount : s.total,
+          method: s.method || s.payMethod || "Cash",
+          receiptId: s.receiptId || s.id || "w-bill-4",
+          isVoided: Boolean(s.voided || s.isVoided || s.st === "Voided" || s.st === "Cancelled"),
+          reason: s.voidReason || s.reason || (s.cancel && s.cancel.reason) || ""
+        }))
+    : [];
+
+  return [...liveSales, ...(Array.isArray(RECENT_QUICK_FIX_RECORDS) ? RECENT_QUICK_FIX_RECORDS : [])];
+}
+
+/**
+ * Builds HTML for the item list and optional "+N more" / "Show less" button inside a Quick Fix card.
+ * @param {Object} item - Quick fix record.
+ * @param {boolean} isExpanded - Whether all items are currently shown.
+ * @returns {string} HTML string.
+ */
+function getQuickFixItemsHtml(item, isExpanded) {
+  const safeId = escHtml(String(item.id || item.jo || "qf"));
+  const lineItems = getQuickFixLineItems(item);
+  if (!lineItems.length) return "";
+
+  const hasMore = lineItems.length > 3;
+  const visible = isExpanded || !hasMore ? lineItems : lineItems.slice(0, 3);
+  const hiddenCount = lineItems.length - 3;
+
+  const rowsHtml = visible
+    .map((it) => {
+      const isPart = it.kind === "part";
+      const safePrice = parseQuickFixAmount(it.price);
+      return `
+        <div class="qf-item-row">
+          <span class="cat-badge qf-item-tag">${isPart ? "Part" : "Labor"}</span>
+          <span class="qf-item-name">${escHtml(it.name)}</span>
+          <span class="qf-item-price">${P(safePrice)}</span>
+        </div>
+      `;
+    })
+    .join("");
+
+  const toggleBtnHtml = hasMore
+    ? `<button
+        type="button"
+        class="qf-more-btn"
+        aria-expanded="${isExpanded ? "true" : "false"}"
+        aria-controls="qf-items-${safeId}"
+        onclick="toggleQuickFixItems('${safeId}')"
+      >${isExpanded ? "Show less" : `+${hiddenCount} more`}</button>`
+    : "";
+
+  return rowsHtml + toggleBtnHtml;
+}
+
+/**
+ * Toggles expanded/collapsed item list for a single Quick Fix card in place without re-rendering the page.
+ * Keeps keyboard focus on the toggle button.
+ * @param {string} id - Quick fix record id.
+ */
+function toggleQuickFixItems(id) {
+  if (!id) return;
+  if (expandedQuickFixIds.has(id)) {
+    expandedQuickFixIds.delete(id);
+  } else {
+    expandedQuickFixIds.add(id);
+  }
+  const container = $(`qf-items-${id}`);
+  if (!container) return;
+  const rec = getRecentQuickFixRecords().find((r) => String(r.id || r.jo || "qf") === String(id));
+  if (!rec) return;
+  container.innerHTML = getQuickFixItemsHtml(rec, expandedQuickFixIds.has(id));
+  const btn = container.querySelector(".qf-more-btn");
+  if (btn && typeof btn.focus === "function") {
+    try { btn.focus(); } catch (e) {}
+  }
+}
+
+/**
+ * Builds HTML for a single recent quick fix card in Service History.
+ * Shows record ID, date/time, total, type badge, item rows (with "+N more"), breakdown, and footer actions.
  * @param {Object} item - Quick fix record object.
  * @returns {string} HTML string.
  */
 function renderQuickFixCard(item) {
-  if (item.isVoided) {
-    return `
-      <div class="pos-sale-row is-voided" style="opacity:0.75;background:#F8FAFC;margin-bottom:0">
-        <div style="flex:1;min-width:0">
-          <div style="display:flex;align-items:center;gap:6px">
-            <b>${escHtml(item.jo)}</b>
-            <span class="pos-void-badge">VOIDED</span>
-            <span style="font-size:11px;color:var(--text-muted)">${escHtml(item.date)}</span>
-          </div>
-          <div style="font-size:11px;color:var(--text-secondary);margin-top:2px">
-            Staff · <span style="font-weight:600;color:var(--text-primary)">${escHtml(item.staff)}</span>
-          </div>
-          <div style="font-size:11px;color:var(--danger, #DC2626);margin-top:2px;font-style:italic">
-            Voided: "${escHtml(item.reason || "Cancelled")}"
-          </div>
-        </div>
-        <div style="text-align:right;margin-left:8px">
-          <div style="font-weight:800;font-size:13px;text-decoration:line-through;color:var(--text-muted)">${escHtml(item.amount)}</div>
-          <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px">${escHtml(item.method)}</div>
-          <div style="display:flex;gap:4px;justify-content:flex-end">
-            <button type="button" class="btn g sm" data-demo="true" onclick="showDemoNotice()">Voided</button>
-          </div>
-        </div>
-      </div>
-    `;
+  const safeId = escHtml(String(item.id || item.jo || "qf"));
+  const lineItems = getQuickFixLineItems(item);
+  const typeLabel = getQuickFixTypeLabel(item, lineItems);
+  const isVoided = Boolean(item.isVoided || item.voided || item.st === "Voided" || item.st === "Cancelled");
+  const isExpanded = expandedQuickFixIds.has(String(item.id || item.jo || "qf"));
+
+  let laborTotal = 0;
+  let partsTotal = 0;
+  lineItems.forEach((it) => {
+    const p = parseQuickFixAmount(it.price);
+    if (it.kind === "part") partsTotal += p;
+    else laborTotal += p;
+  });
+
+  const rawAmount = parseQuickFixAmount(item.amount);
+  const computedTotal = laborTotal + partsTotal;
+  const displayTotal = rawAmount > 0 ? rawAmount : computedTotal;
+  if (computedTotal === 0 && displayTotal > 0 && typeLabel === "Labor Only") {
+    laborTotal = displayTotal;
   }
+
+  const breakdownHtml = typeLabel === "Labor + Parts"
+    ? `Labor ${P(laborTotal)} · Parts ${P(partsTotal)}`
+    : `Labor ${P(laborTotal)}`;
+
+  const markedByRaw = String(item.markedBy || item.staff || item.mech || "").trim();
+  const markedByText = markedByRaw || "\u2014";
+  const payMethod = String(item.method || item.payMethod || "Cash").trim() || "Cash";
+
+  const canVoid = isSuper() || isAdmin();
+  const actionsHtml = isVoided
+    ? `<button type="button" class="btn g sm qf-action-btn" data-demo="true" onclick="showDemoNotice()">Voided</button>`
+    : `
+      <button type="button" class="btn g sm qf-action-btn" onclick="openReceipt('${escHtml(item.receiptId || "")}')" title="View receipt">Receipt</button>
+      ${canVoid ? `<button type="button" class="btn g sm qf-action-btn qf-void-btn" data-demo="true" onclick="showDemoNotice()" title="Void fix">Void</button>` : ""}
+    `;
+
   return `
-    <div class="pos-sale-row" style="margin-bottom:0">
-      <div style="flex:1;min-width:0">
-        <div style="display:flex;align-items:center;gap:6px">
-          <b>${escHtml(item.jo)}</b>
-          <span style="font-size:11px;color:var(--text-muted)">${escHtml(item.date)}</span>
+    <div class="qf-card${isVoided ? " is-voided" : ""}" id="qf-card-${safeId}">
+      <div class="qf-row-top">
+        <div class="qf-id-wrap">
+          <b class="qf-id">${escHtml(item.jo || item.id || "")}</b>
+          ${isVoided ? `<span class="pos-void-badge">VOIDED</span>` : ""}
+          <span class="qf-date">${escHtml(item.date || "")}</span>
         </div>
-        <div style="font-size:11px;color:var(--text-secondary);margin-top:2px">
-          Staff · <span style="font-weight:600;color:var(--text-primary)">${escHtml(item.staff)}</span>
-        </div>
-        <div style="font-size:11px;color:var(--text-muted);margin-top:2px">
-          ${escHtml(item.items)}
-        </div>
+        <b class="qf-total${isVoided ? " is-struck" : ""}">${P(displayTotal)}</b>
       </div>
-      <div style="text-align:right;margin-left:8px">
-        <div style="font-weight:800;font-size:13px;color:#0F172A">${escHtml(item.amount)}</div>
-        <div style="font-size:11px;color:var(--text-muted);margin-bottom:4px">${escHtml(item.method)}</div>
-        <div style="display:flex;gap:4px;justify-content:flex-end">
-          <button type="button" class="btn g sm" onclick="openReceipt('${item.receiptId}')" title="View receipt">Receipt</button>
-          <button type="button" class="btn g sm" style="color:var(--danger, #DC2626)" data-demo="true" onclick="showDemoNotice()" title="Void fix">Void</button>
+
+      <div class="qf-row-type">
+        <span class="cat-badge qf-type-badge">${escHtml(typeLabel)}</span>
+      </div>
+
+      <div class="qf-items" id="qf-items-${safeId}">
+        ${getQuickFixItemsHtml(item, isExpanded)}
+      </div>
+
+      ${isVoided ? `<div class="qf-void-reason">Voided: "${escHtml(item.reason || "Cancelled")}"</div>` : ""}
+
+      <div class="qf-breakdown">${breakdownHtml}</div>
+
+      <div class="qf-footer">
+        <div class="qf-meta">
+          <span class="qf-marked-by">Marked by <b>${escHtml(markedByText)}</b></span>
+          <span class="qf-method">${escHtml(payMethod)}</span>
+        </div>
+        <div class="qf-actions">
+          ${actionsHtml}
         </div>
       </div>
     </div>
@@ -4400,10 +4623,11 @@ function renderQuickFixCard(item) {
  * @returns {string} HTML string.
  */
 function getRecentQuickFixHtml() {
-  if (!RECENT_QUICK_FIX_RECORDS || !RECENT_QUICK_FIX_RECORDS.length) {
-    return `<div class="empty" style="padding:16px;color:var(--text-muted)">No quick fix records yet.</div>`;
+  const list = getRecentQuickFixRecords();
+  if (!list.length) {
+    return `<div class="empty qf-empty">No quick fix records yet.</div>`;
   }
-  return RECENT_QUICK_FIX_RECORDS.map(renderQuickFixCard).join("");
+  return list.map(renderQuickFixCard).join("");
 }
 
 /**
@@ -4543,7 +4767,7 @@ function getDashStatCardsHtml(actCount, pendingCount, dnCount, revData = null, o
       <!-- KPI Row (3 columns on wide desktop, 2 on tablet, 1 on mobile) -->
       <div class="stats mdash-stats">
         ${stat(LINE_ICONS.rep, "", "Service Status", actCount, actDesc)}
-        ${stat(ICONS.money, "", "PENDING PAYMENTS", pendingCount, "Ready for pickup")}
+        ${stat(ICONS.money, "", "PENDING PAYMENTS", pendingCount, getStatusDisplayLabel("Ready for Pickup"))}
         ${stat(ICONS.checkCircle, "", "TODAY’S SERVICES", dnCount, "Jobs finished")}
       </div>
     `;
@@ -4553,7 +4777,7 @@ function getDashStatCardsHtml(actCount, pendingCount, dnCount, revData = null, o
       <!-- KPI Row (4 columns on wide desktop, 2 on tablet, 1 on mobile) -->
       <div class="stats dash-kpi-4col">
         ${stat(LINE_ICONS.rep, "", "Service Status", actCount, "In progress")}
-        ${stat(ICONS.money, "", "PENDING PAYMENTS", pendingCount, "Ready for pickup")}
+        ${stat(ICONS.money, "", "PENDING PAYMENTS", pendingCount, getStatusDisplayLabel("Ready for Pickup"))}
         ${stat(ICONS.checkCircle, "", "TODAY’S SERVICES", dnCount, "Jobs finished")}
         ${stat(
           ICONS.money,
@@ -4679,6 +4903,8 @@ function dashMechanic() {
   });
 
   return `
+    <!-- Compact mobile/tablet (< 900px) dashboard layout wrapper -->
+    <div class="dash-view">
     <div class="card top">
       <div>
         <h1>Welcome back, ${escHtml(mechName || "Mechanic")}</h1>
@@ -4721,6 +4947,7 @@ function dashMechanic() {
           </section>
         </div>
       </div>
+    </div>
     </div>
   `;
 }
@@ -5848,7 +6075,7 @@ function getDashPendingSettlementHtml(pendingPaymentJobs) {
         <div class="dash-panel-header">
           <div class="dash-panel-title-wrap">
             <span class="dash-panel-icon">${ICONS.money}</span>
-            <h2 class="dash-panel-title">Ready for Pickup / Pending Settlement</h2>
+            <h2 class="dash-panel-title">${getStatusDisplayLabel("Ready for Pickup")} / Pending Settlement</h2>
           </div>
         </div>
         <div class="dash-panel-body">
@@ -5905,7 +6132,7 @@ function getDashPendingSettlementHtml(pendingPaymentJobs) {
       <div class="dash-panel-header">
         <div class="dash-panel-title-wrap">
           <span class="dash-panel-icon">${ICONS.money}</span>
-          <h2 class="dash-panel-title">Ready for Pickup / Pending Settlement</h2>
+          <h2 class="dash-panel-title">${getStatusDisplayLabel("Ready for Pickup")} / Pending Settlement</h2>
         </div>
       </div>
       <div class="dash-panel-body">
@@ -6071,6 +6298,8 @@ function dashSystemAdmin() {
   ];
 
   return `
+    <!-- Compact mobile/tablet (< 900px) dashboard layout wrapper -->
+    <div class="dash-view">
     <div class="card top"><div><h1>Welcome back</h1><p>${escHtml(roleLabel)} | ${escHtml(d)}</p></div><span class="pill">● Saved on this device</span></div>
 
     <div class="stats">
@@ -6086,6 +6315,7 @@ function dashSystemAdmin() {
           <span class="sys-nav-tile-label">${escHtml(t.label)}</span>
         </button>
       `).join("")}
+    </div>
     </div>
   `;
 }
@@ -7158,6 +7388,8 @@ const R = {
     dashTab = "attention";
 
     return `
+      <!-- Compact mobile/tablet (< 900px) dashboard layout wrapper -->
+      <div class="dash-view">
       <div class="card top"><div><h1>Welcome back</h1><p>${roleLabel} | ${d}</p></div><span class="pill">● Saved on this device</span></div>
 
       ${getDashStatCardsHtml(act.length, pendingPaymentJobs.length, dn.length, revData, { showRevenue: true })}
@@ -7200,6 +7432,7 @@ const R = {
         aria-labelledby="dash-tab-btn-attention"
       >
         ${getDashTabPanelHtml(dashTab, countableWos, pendingPaymentJobs)}
+      </div>
       </div>
     `;
   },
@@ -9375,7 +9608,7 @@ function renderInspModal(id) {
         ${isReady ? `
           <div class="jc-card" style="padding:16px;text-align:center;background:var(--bg-surface-alt);border:1px solid var(--border)">
             <div style="display:flex;justify-content:center;margin-bottom:4px;color:var(--text-muted)">${ICONS.clipboard}</div>
-            <h4 style="margin:0 0 4px">Vehicle Ready for Billing &amp; Pickup</h4>
+            <h4 style="margin:0 0 4px">Vehicle ${getStatusDisplayLabel("Ready for Pickup")}</h4>
             <p style="color:var(--text-muted);font-size:13px;margin:0 0 12px">All repairs finished. Vehicle awaiting settlement in Transactions &amp; Billing.</p>
             ${canOpen("bill")
               ? `<button type="button" class="btn sm" onclick="closeInspModal(); go('bill');">Go to Transactions &amp; Billing →</button>`
@@ -10312,7 +10545,7 @@ function getJobCardStageControlHtml(o) {
   if (isAwaiting) stageTitle = "Stage: Awaiting Parts / Customer Approval";
   else if (isInProgress) stageTitle = "Stage 3: In Repair";
   else if (isChecking) stageTitle = "Stage 4: Final Check (Final QC)";
-  else if (isReady) stageTitle = "Stage 5: Ready for Billing";
+  else if (isReady) stageTitle = `Stage 5: ${getStatusDisplayLabel("Ready for Pickup")}`;
   else if (isDone) stageTitle = "Stage: Completed";
 
   let html = `
