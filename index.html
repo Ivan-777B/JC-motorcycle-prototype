@@ -116,9 +116,22 @@
     <div class="app-header-brand">
       <img class="app-header-logo" src="../logo/logo.jpg" alt="MotoCare logo" onerror="if(this.dataset.tried!=='1'){this.dataset.tried='1';this.src='logo/logo.jpg';}else if(this.dataset.tried!=='2'){this.dataset.tried='2';this.src='logo.jpg';}else{this.style.display='none';if(this.nextElementSibling)this.nextElementSibling.style.display='';}">
       <i class="app-header-logo-fallback" style="display: none;"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="17.5" r="3.5"></circle><circle cx="18.5" cy="17.5" r="3.5"></circle><path d="M15 6h-3l-3 6.5h6l2-3.5h3"></path><path d="M9 12.5l-3.5 5"></path><path d="M18.5 14v3.5"></path></svg></i>
-      <span class="app-header-title">MotoCare</span>
+      <span id="app-header-title" class="app-header-title">MotoCare</span>
     </div>
   </div>
+  <button
+    type="button"
+    id="mobile-header-avatar"
+    class="mobile-header-avatar"
+    onclick="toggleAppDrawer(this)"
+    title="Menu &amp; profile"
+    aria-label="Open menu and profile"
+    aria-haspopup="dialog"
+    aria-expanded="false"
+    aria-controls="sidebar"
+  >
+    <span class="av mobile-header-av" id="mobile-header-av" aria-hidden="true">SA</span>
+  </button>
   <div id="app-header-right" class="app-header-right"></div>
 </header>
 <div id="app-scrim" class="app-scrim" onclick="closeAppDrawer()" aria-hidden="true"></div>
@@ -224,6 +237,7 @@
 </aside>
 <div id="sidebar-account-popup" class="sidebar-account-popup" role="listbox" style="display: none;" onkeydown="handleAccountSwitcherKeydown(event)"></div>
 <main id="main"></main>
+<nav id="mobile-bottom-nav" class="mobile-bottom-nav" aria-label="Primary"></nav>
 <div class="ov" id="ov"><div class="md" id="md"></div></div>
 <div class="rec-ov" id="rec-ov" role="dialog" aria-modal="true" aria-labelledby="rec-title" tabindex="-1"><div class="rec-md" id="rec-md"></div></div>
 <div class="insp-ov" id="insp-ov" role="dialog" aria-modal="true" aria-labelledby="insp-modal-title" tabindex="-1"><div class="insp-md" id="insp-md"></div></div>

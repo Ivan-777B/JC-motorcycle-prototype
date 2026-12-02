@@ -232,7 +232,8 @@ const LINE_ICONS = {
   settings: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"></circle><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path></svg>`,
   backup: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path></svg>`,
   sync: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"></polyline><polyline points="1 20 1 14 7 14"></polyline><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path></svg>`,
-  audit: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>`
+  audit: `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>`,
+  more: `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor"></circle><circle cx="12" cy="12" r="1.5" fill="currentColor"></circle><circle cx="19" cy="12" r="1.5" fill="currentColor"></circle></svg>`
 };
 
 /**
@@ -1593,6 +1594,20 @@ try {
 /** Drawer visibility state for tablet and phone widths (< 900px). Not saved to localStorage. */
 let mobileDrawerOpen = false;
 
+/** Element that opened the mobile/tablet drawer so focus can return on close. */
+let _drawerOpenerEl = null;
+
+/**
+ * Syncs aria-expanded on mobile/tablet drawer trigger buttons (More slot and header avatar).
+ */
+function syncMobileDrawerAria() {
+  const expanded = mobileDrawerOpen ? "true" : "false";
+  const moreBtn = $("mobile-nav-more");
+  if (moreBtn) moreBtn.setAttribute("aria-expanded", expanded);
+  const avatarBtn = $("mobile-header-avatar");
+  if (avatarBtn) avatarBtn.setAttribute("aria-expanded", expanded);
+}
+
 /** Tracks last resolved layout mode so breakpoint crossings close orphaned account popups. */
 let _lastDesktopSidebarMode = null;
 
@@ -1729,6 +1744,7 @@ function syncSidebarMode() {
   syncAccountControlsPlacement(isDesktop);
   updateAppHeaderBottomVar();
   updateSidebarToggleUI();
+  syncMobileDrawerAria();
   syncAppGroups();
   adjustSidebarPopupPosition();
 }
@@ -1882,10 +1898,12 @@ function updateSidebarToggleUI() {
 /**
  * Opens the slide-in navigation drawer, shows the dim scrim, and locks background scrolling
  * on tablet and phone viewports (< 900px). Ignored in laptop mode.
+ * @param {HTMLElement} [openerEl] - Optional trigger button to restore focus to on close.
  */
-function openAppDrawer() {
+function openAppDrawer(openerEl) {
   if (isDesktopSidebarMode() || mobileDrawerOpen) return;
   const isPhone = !!(appPhoneMQ && appPhoneMQ.matches);
+  _drawerOpenerEl = openerEl || (typeof document !== "undefined" ? document.activeElement : null);
 
   if (isPhone) {
     updateAppHeaderBottomVar();
@@ -1905,10 +1923,6 @@ function openAppDrawer() {
   const headerBtn = $("app-menu-btn");
   if (headerBtn) {
     headerBtn.setAttribute("aria-expanded", "true");
-    if (isPhone) {
-      headerBtn.setAttribute("aria-label", "Close menu");
-      headerBtn.title = "Close menu";
-    }
   }
 
   const menuBtn = $("btn-mobile-menu");
@@ -1921,29 +1935,19 @@ function openAppDrawer() {
   if (scrim) scrim.setAttribute("aria-hidden", "false");
 
   updateSidebarToggleUI();
+  syncMobileDrawerAria();
 
-  if (isPhone) {
+  const toggleBtn = $("btn-sidebar-toggle");
+  if (toggleBtn) {
     setTimeout(() => {
-      try {
-        const firstHead = sidebar
-          ? Array.from(sidebar.querySelectorAll("[data-group-head]")).find((el) => el.style.display !== "none")
-          : null;
-        if (firstHead) firstHead.focus();
-      } catch (e) {}
+      try { toggleBtn.focus(); } catch (e) {}
     }, 50);
-  } else {
-    const toggleBtn = $("btn-sidebar-toggle");
-    if (toggleBtn) {
-      setTimeout(() => {
-        try { toggleBtn.focus(); } catch (e) {}
-      }, 50);
-    }
   }
 }
 
 /**
  * Closes the slide-in navigation drawer, hides the scrim, unlocks background scrolling,
- * and restores focus to the header menu button unless restoreFocus is false.
+ * and restores focus to the trigger button unless restoreFocus is false.
  * @param {{ restoreFocus?: boolean }} [opts]
  */
 function closeAppDrawer(opts) {
@@ -1969,14 +1973,6 @@ function closeAppDrawer(opts) {
   const menuBtn = $("btn-mobile-menu");
   if (menuBtn) menuBtn.setAttribute("aria-expanded", "false");
 
-  const shouldRestore = !opts || opts.restoreFocus !== false;
-  if (shouldRestore) {
-    const focusTarget = headerBtn && headerBtn.offsetParent !== null ? headerBtn : menuBtn;
-    if (focusTarget) {
-      try { focusTarget.focus(); } catch (e) {}
-    }
-  }
-
   const sidebar = $("sidebar");
   if (sidebar) sidebar.setAttribute("aria-hidden", "true");
 
@@ -1984,16 +1980,28 @@ function closeAppDrawer(opts) {
   if (scrim) scrim.setAttribute("aria-hidden", "true");
 
   updateSidebarToggleUI();
+  syncMobileDrawerAria();
+
+  const shouldRestore = !opts || opts.restoreFocus !== false;
+  if (shouldRestore) {
+    const candidates = [_drawerOpenerEl, $("mobile-nav-more"), $("mobile-header-avatar"), headerBtn, menuBtn];
+    const focusTarget = candidates.find((el) => el && el.offsetParent !== null && typeof el.focus === "function");
+    if (focusTarget) {
+      try { focusTarget.focus(); } catch (e) {}
+    }
+  }
+  _drawerOpenerEl = null;
 }
 
 /**
  * Toggles the slide-in navigation drawer open or closed.
+ * @param {HTMLElement} [openerEl] - Optional trigger button.
  */
-function toggleAppDrawer() {
+function toggleAppDrawer(openerEl) {
   if (mobileDrawerOpen) {
     closeAppDrawer();
   } else {
-    openAppDrawer();
+    openAppDrawer(openerEl);
   }
 }
 
@@ -2134,8 +2142,16 @@ function renderSidebarUser() {
   if (!u) return;
 
   const shownName = displayUserName(u.name);
+  const initials = getInitials(shownName);
   const avEl = $("user-av");
-  if (avEl) avEl.textContent = getInitials(shownName);
+  if (avEl) avEl.textContent = initials;
+
+  const mobileAvEl = $("mobile-header-av");
+  if (mobileAvEl) mobileAvEl.textContent = initials;
+  const mobileAvatarBtn = $("mobile-header-avatar");
+  if (mobileAvatarBtn) {
+    mobileAvatarBtn.setAttribute("aria-label", `Open menu and profile (${shownName})`);
+  }
 
   const nameEl = $("user-name");
   if (nameEl) nameEl.textContent = shownName;
@@ -2219,7 +2235,10 @@ function adjustSidebarPopupPosition() {
 
 if (typeof window !== "undefined") {
   window.addEventListener("scroll", adjustSidebarPopupPosition, true);
-  window.addEventListener("orientationchange", adjustSidebarPopupPosition);
+  window.addEventListener("orientationchange", () => {
+    syncSidebarMode();
+    adjustSidebarPopupPosition();
+  });
 }
 
 /**
@@ -2763,6 +2782,8 @@ function logout() {
   }
 
   closeAccountSwitcher();
+  renderMobileBottomNav();
+  updateMobileHeaderTitle();
   syncSidebarMode();
 
   const emailEl = $("login-email");
@@ -3401,6 +3422,137 @@ function loadView(v) {
 }
 
 /**
+ * Mobile/tablet (< 900px) fixed bottom navigation bar slot definitions per role.
+ * Only pages where canOpen(key) is true are rendered; "More" is always appended last.
+ */
+const MOBILE_BOTTOM_NAV_SLOTS = {
+  admin: [
+    { key: "dash", label: "Home", icon: "dash" },
+    { key: "insp", label: "Intake", icon: "insp" },
+    { key: "rep", label: "Status", icon: "rep" },
+    { key: "pos", label: "POS", icon: "pos" }
+  ],
+  mechanic: [
+    { key: "dash", label: "Home", icon: "dash" },
+    { key: "insp", label: "Intake", icon: "insp" },
+    { key: "rep", label: "Status", icon: "rep" },
+    { key: "pos", label: "POS", icon: "pos" }
+  ],
+  superadmin: [
+    { key: "dash", label: "Home", icon: "dash" },
+    { key: "users", label: "Access", icon: "users" },
+    { key: "settings", label: "Settings", icon: "settings" },
+    { key: "sync", label: "Backup", icon: "sync" }
+  ]
+};
+
+/**
+ * Normalizes the active view key for bottom nav highlighting.
+ * Legacy POS keys ("ql", "qlabor", "bill") map to "pos".
+ * @param {string} v - Active route key.
+ * @returns {string} Normalized route key.
+ */
+function getNormalizedBottomNavKey(v) {
+  if (v === "ql" || v === "qlabor" || v === "bill") return "pos";
+  return v || "";
+}
+
+/**
+ * Resolves the navigation display title for a route key (used in the < 900px top header).
+ * @param {string} v - Route key.
+ * @returns {string} Human-readable page title.
+ */
+function getNavPageTitle(v) {
+  const u = getCurrentUser();
+  if (!u || !v) return "MotoCare";
+  if (v === "users" && u.activeRole === "admin") return "Users";
+  const match = V.find((x) => x[0] === v);
+  return match ? match[2] : "MotoCare";
+}
+
+/**
+ * Updates the < 900px top header title to the current page's navigation label.
+ */
+function updateMobileHeaderTitle() {
+  const titleEl = $("app-header-title");
+  if (!titleEl) return;
+  titleEl.textContent = getNavPageTitle(view);
+}
+
+/**
+ * Updates active slot indicator, aria-current, and More button aria-expanded in place
+ * without rebuilding the bottom bar DOM nodes.
+ */
+function updateMobileBottomNavState() {
+  const bar = $("mobile-bottom-nav");
+  if (!bar) return;
+  const activeKey = getNormalizedBottomNavKey(view);
+  const pageBtns = bar.querySelectorAll("button[data-nav-key]");
+  let matchedPage = false;
+
+  pageBtns.forEach((btn) => {
+    const key = btn.getAttribute("data-nav-key");
+    const isActive = Boolean(activeKey) && key === activeKey;
+    if (isActive) matchedPage = true;
+    btn.classList.toggle("is-active", isActive);
+    if (isActive) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
+  });
+
+  const moreBtn = $("mobile-nav-more");
+  if (moreBtn) {
+    const isMoreActive = Boolean(activeKey) && !matchedPage;
+    moreBtn.classList.toggle("is-active", isMoreActive);
+    if (isMoreActive) moreBtn.setAttribute("aria-current", "page");
+    else moreBtn.removeAttribute("aria-current");
+    moreBtn.setAttribute("aria-expanded", mobileDrawerOpen ? "true" : "false");
+  }
+}
+
+/**
+ * Builds or updates the fixed bottom navigation bar (< 900px) for the active user's role.
+ * Rebuilds DOM only when the role or permitted slot list changes; otherwise updates in place.
+ */
+function renderMobileBottomNav() {
+  const bar = $("mobile-bottom-nav");
+  if (!bar) return;
+  const u = getCurrentUser();
+  if (!u) {
+    bar.innerHTML = "";
+    bar.removeAttribute("data-role-sig");
+    return;
+  }
+
+  const role = u.activeRole || u.role || "";
+  const rawSlots = MOBILE_BOTTOM_NAV_SLOTS[role] || [];
+  const visibleSlots = rawSlots.filter((slot) => canOpen(slot.key));
+  const roleSig = `${role}:${visibleSlots.map((s) => s.key).join(",")}`;
+
+  if (bar.getAttribute("data-role-sig") !== roleSig) {
+    const pageHtml = visibleSlots
+      .map((slot) => {
+        const iconSvg = LINE_ICONS[slot.icon] || LINE_ICONS.dash || "";
+        return `<button type="button" class="mobile-bottom-nav-btn" data-nav-key="${escHtml(slot.key)}" onclick="go('${escHtml(slot.key)}')">` +
+          `<span class="mobile-bottom-nav-icon" aria-hidden="true">${iconSvg}</span>` +
+          `<span class="mobile-bottom-nav-label">${escHtml(slot.label)}</span>` +
+        `</button>`;
+      })
+      .join("");
+
+    const moreHtml =
+      `<button type="button" id="mobile-nav-more" class="mobile-bottom-nav-btn" aria-haspopup="dialog" aria-expanded="${mobileDrawerOpen ? "true" : "false"}" aria-controls="sidebar" onclick="toggleAppDrawer(this)">` +
+        `<span class="mobile-bottom-nav-icon" aria-hidden="true">${LINE_ICONS.more}</span>` +
+        `<span class="mobile-bottom-nav-label">More</span>` +
+      `</button>`;
+
+    bar.innerHTML = pageHtml + moreHtml;
+    bar.setAttribute("data-role-sig", roleSig);
+  }
+
+  updateMobileBottomNavState();
+}
+
+/**
  * Renders the primary and administration navigation lists based on permissions of the active role.
  * Shows each section label only when at least one of its routes is accessible.
  * Shows "Quick Labor" right after Service Status for roles with "qlabor" permission.
@@ -3483,6 +3635,8 @@ function renderNav() {
     lucide.createIcons();
   }
   syncAppGroups();
+  renderMobileBottomNav();
+  updateMobileHeaderTitle();
 }
 
 /**
