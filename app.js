@@ -4879,7 +4879,7 @@ function getInspSampleComplaintTabHtml() {
       <div class="insp-field-item" style="margin-bottom:10px">
         <span class="insp-field-label">AUTO-FILL FROM EXISTING MOTORCYCLE OR CUSTOMER</span>
         <div class="insp-field-value muted-placeholder">
-          Type plate number (e.g. ABC-1234) or customer phone...
+          Type plate number (e.g. ABC-1234) or ...
         </div>
       </div>
       <div class="insp-field-grid">
