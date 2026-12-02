@@ -7781,26 +7781,72 @@ body.resp-scroll-locked {
   width: fit-content;
 }
 
-.insp-send-status-row {
+/* Service Intake: Assigned Mechanic Box & Bottom Tab-Switch Row */
+.insp-assign-box {
+  background: var(--bg-surface, #FFFFFF);
+  border: 1px solid var(--border, #E2E8F0);
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-sizing: border-box;
+}
+
+.insp-assign-btn {
+  min-height: 40px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.insp-footer-actions {
   display: flex;
-  justify-content: flex-end;
+  align-items: center;
+  gap: 10px;
   margin-top: 24px;
   padding-top: 16px;
   border-top: 1px solid var(--border);
 }
 
-.insp-send-status-pill {
+.insp-footer-actions--end {
+  justify-content: flex-end;
+}
+
+.insp-send-status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.insp-nav-btn,
+.insp-send-status-btn {
+  min-height: 44px;
+  padding: 0 18px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 10px 20px;
-  background: var(--accent);
-  color: #FFFFFF;
+  justify-content: center;
   font-size: 13px;
   font-weight: 700;
-  border-radius: 999px;
-  cursor: default;
-  user-select: none;
+  box-sizing: border-box;
+}
+
+@media (max-width: 640px) {
+  .insp-send-status-row,
+  .insp-footer-actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .insp-send-status-row .insp-nav-btn,
+  .insp-send-status-row .insp-send-status-btn,
+  .insp-footer-actions .insp-nav-btn {
+    width: 100%;
+  }
 }
 
 @media (max-width: 900px) {
@@ -7933,6 +7979,58 @@ body.is-mobile #rep-results.rep-grid,
 
 .rep-card-badge {
   flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+  max-width: 52%;
+}
+
+.rep-card-badge .bd {
+  white-space: normal;
+  text-align: right;
+  line-height: 1.25;
+}
+
+.rep-view-jc-btn {
+  position: relative;
+  min-height: 36px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rep-view-jc-btn::after {
+  content: "";
+  position: absolute;
+  inset: -2px 0;
+}
+
+.rep-view-jc-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.rep-proceed-btn {
+  min-height: 44px;
+  background: var(--accent, #2563EB);
+  color: #FFFFFF;
+  border: 1px solid var(--accent, #2563EB);
+  font-weight: 700;
+}
+
+.rep-proceed-btn:hover:not(:disabled) {
+  background: var(--accent-hover, #1D4ED8);
+  border-color: var(--accent-hover, #1D4ED8);
+}
+
+.rep-proceed-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .rep-card-divider {
@@ -8263,10 +8361,10 @@ body.is-mobile .mech-jobs-grid,
   width: 100%;
 }
 
-/* Tabs */
+/* Tabs (2 tabs: Customer, bike & diagnosis | Items & accounting) */
 .jc-tabs {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 6px;
   background: #F1F5F9;
   padding: 6px 20px;
@@ -8320,6 +8418,377 @@ body.is-mobile .mech-jobs-grid,
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 16px 20px;
+}
+
+/* Job Card Assign Mechanic Card & Bottom Tab Switch */
+.jc-assign-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.jc-assign-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.assign-unassigned {
+  color: var(--text-muted, #64748B);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.assign-badge-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  min-width: 0;
+}
+
+.assign-badge-list--compact {
+  gap: 4px;
+}
+
+.assign-badge-list--end {
+  align-items: flex-end;
+}
+
+.assign-badge-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.assign-badge-list--end .assign-badge-row {
+  justify-content: flex-end;
+}
+
+.assign-person-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.assign-role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.assign-role-badge.lead {
+  background: var(--accent, #2563EB);
+  color: #FFFFFF;
+  border: 1px solid var(--accent, #2563EB);
+}
+
+.assign-role-badge.assisting {
+  background: var(--bg-subtle, #F1F5F9);
+  color: var(--text, #334155);
+  border: 1px solid var(--border, #E2E8F0);
+}
+
+.dash-row-assigned {
+  margin-top: 6px;
+}
+
+.jc-assign-btn {
+  min-height: 40px;
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.jc-next-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border, #E2E8F0);
+}
+
+.jc-next-tab-btn {
+  min-height: 44px;
+  padding: 0 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+}
+
+.jc-back-row {
+  display: flex;
+  justify-content: flex-start;
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border, #E2E8F0);
+}
+
+.jc-back-tab-btn {
+  min-height: 44px;
+  padding: 0 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 600;
+}
+
+.jc-back-tab-btn:focus-visible,
+.jc-next-tab-btn:focus-visible,
+.assign-make-lead-btn:focus-visible,
+.assign-foot-btn:focus-visible,
+.assign-clear-btn:focus-visible,
+.cat-field-input:focus-visible,
+.cat-modal-btn:focus-visible {
+  outline: 2px solid var(--accent, #2563EB);
+  outline-offset: 2px;
+}
+
+@media (max-width: 640px) {
+  .jc-back-tab-btn {
+    width: 100%;
+  }
+}
+
+/* Shared Assign Mechanic Picker Modal (above Job Card modal) */
+.assign-ov {
+  z-index: 460;
+}
+
+.assign-md {
+  max-width: 460px;
+  width: calc(100vw - 32px);
+  padding: 0;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--bg-surface, #FFFFFF);
+  border: 1px solid var(--border, #E2E8F0);
+  box-shadow: 0 20px 40px rgba(15, 23, 42, 0.18);
+}
+
+.assign-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border, #E2E8F0);
+}
+
+.assign-modal-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.assign-helper-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.assign-helper-text {
+  font-size: 12px;
+  color: var(--text-muted, #64748B);
+}
+
+.assign-selected-count {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary, #475569);
+  background: var(--bg-subtle, #F1F5F9);
+  border: 1px solid var(--border, #E2E8F0);
+  padding: 2px 8px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.assign-opt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.assign-opt-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--border, #E2E8F0);
+  border-radius: 10px;
+  background: var(--bg-surface, #FFFFFF);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.assign-opt-row.is-selected {
+  border-color: var(--accent, #2563EB);
+  background: #F8FAFC;
+}
+
+.assign-opt-row:hover {
+  background: var(--bg-subtle, #F1F5F9);
+}
+
+.assign-opt-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 32px;
+  cursor: pointer;
+}
+
+.assign-row-check {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  accent-color: var(--accent, #2563EB);
+  cursor: pointer;
+}
+
+.assign-row-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.assign-make-lead-btn {
+  min-height: 36px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.assign-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border, #E2E8F0);
+  background: var(--bg-page, #F8FAFC);
+}
+
+.assign-modal-foot--split {
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.assign-modal-foot-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.assign-clear-btn,
+.assign-foot-btn {
+  min-height: 44px;
+  padding: 0 14px;
+}
+
+/* Catalog Service Hidden Price & Add/Edit Menu Item Modal */
+.cat-price-hidden {
+  color: var(--text-muted, #64748B);
+  font-weight: 500;
+}
+
+.cat-modal-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.cat-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 12px;
+  margin-bottom: 14px;
+  border-bottom: 1px solid var(--border, #E2E8F0);
+}
+
+.cat-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cat-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cat-field-label {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-secondary, #475569);
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+
+.cat-field-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  font-size: 14px;
+  color: var(--text-primary);
+  background: var(--bg-surface, #FFFFFF);
+  border: 1px solid var(--border, #E2E8F0);
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+
+.cat-field-err {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--danger, #DC2626);
+  background: #FEF2F2;
+  border: 1px solid #FECACA;
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
+.cat-modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border, #E2E8F0);
+}
+
+.cat-modal-btn {
+  min-height: 44px;
+  padding: 0 18px;
 }
 
 /* Info Grid (Panel 1) */
@@ -10274,25 +10743,6 @@ body.is-mobile .demo-notice,
   min-width: 0;
   overflow-wrap: anywhere;
   word-break: break-word;
-}
-.svc-assignee-line {
-  display: block;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-.svc-assignee-name {
-  color: var(--text-primary);
-  font-weight: 500;
-}
-.svc-assignee-role {
-  font-size: 12px;
-  color: var(--text-muted);
-  font-weight: 500;
-}
-.svc-unassigned {
-  color: var(--text-muted);
-  font-weight: 500;
 }
 .svc-job-card-btn {
   min-height: 44px;

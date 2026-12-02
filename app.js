@@ -119,18 +119,14 @@ function resolveMechanicName(val) {
 
 /**
  * Pure, null-safe helper returning assigned mechanics for a job as [{ name, role }].
+ * Reads Lead from job.mech and Assisting from job.assistingMechanics (list) or legacy job.assistingMechanic.
  * Places Lead first, followed by deduplicated Assisting mechanics (never repeating the Lead).
- * Returns [] when nobody is assigned or when job is Waiting for Mechanic.
- * @param {Object|null} job - Work order or card record.
- * @returns {Array<{name: string, role: string}>}
+ * Guarantees that if anyone is assigned, a Lead always exists (promotes first Assisting if Lead is missing).
+ * @param {Object|null} job - Work order, intake draft, or card record.
+ * @returns {Array<{name: string, role: "Lead"|"Assisting"}>}
  */
 function getJobAssignees(job) {
   if (!job || typeof job !== "object") return [];
-  const st = (job.st || "").trim();
-  const filter = (job.filter || "").trim();
-  if (st === "Waiting for Mechanic" || filter === "waiting") {
-    return [];
-  }
   const leadRaw = job.mech !== undefined ? job.mech : (job.lead !== undefined ? job.lead : (job.markedBy || ""));
   const leadName = resolveMechanicName(leadRaw);
   const result = [];
@@ -142,9 +138,13 @@ function getJobAssignees(job) {
   }
 
   let assistSource = null;
-  if (Object.prototype.hasOwnProperty.call(job, "assistingMechanic")) {
+  const hasNewList = Object.prototype.hasOwnProperty.call(job, "assistingMechanics") && Array.isArray(job.assistingMechanics);
+  const hasLegacyField = Object.prototype.hasOwnProperty.call(job, "assistingMechanic");
+  if (hasNewList) {
+    assistSource = job.assistingMechanics;
+  } else if (hasLegacyField) {
     assistSource = job.assistingMechanic;
-  } else {
+  } else if (leadName) {
     const b = (job.bid && typeof bike === "function") ? bike(job.bid) : null;
     const plateKey = ((b && b.plate) || job.plate || "").trim().toUpperCase();
     if (job.id && Object.prototype.hasOwnProperty.call(DEMO_ASSISTING, job.id)) {
@@ -162,11 +162,43 @@ function getJobAssignees(job) {
     const aName = resolveMechanicName(String(raw || ""));
     if (aName && !seen.has(aName.toLowerCase())) {
       seen.add(aName.toLowerCase());
-      result.push({ name: aName, role: "Assisting" });
+      result.push({ name: aName, role: result.length === 0 ? "Lead" : "Assisting" });
     }
   });
 
   return result;
+}
+
+/**
+ * Checks whether a job or draft has an assigned Lead mechanic.
+ * Used for all "assigned" / "unassigned" counts, labels, and filters.
+ * @param {Object|null} job - Work order, intake draft, or card record.
+ * @returns {boolean} True when a Lead mechanic exists.
+ */
+function hasLeadMechanic(job) {
+  return getJobAssignees(job).some((a) => a.role === "Lead");
+}
+
+/**
+ * Shared renderer for assigned mechanics with Lead (solid blue) and Assisting (neutral) badges.
+ * Lists Lead first, then each Assisting mechanic, one per line. Shows muted "Unassigned" when empty.
+ * @param {Object|Array|null} jobOrList - Work order/draft object, or precomputed assignees array.
+ * @param {{ compact?: boolean, alignEnd?: boolean }} [opts]
+ * @returns {string} HTML string.
+ */
+function renderAssigneesBadgesHtml(jobOrList, opts) {
+  const assignees = Array.isArray(jobOrList) ? jobOrList : getJobAssignees(jobOrList);
+  if (!assignees.length) {
+    return `<span class="assign-unassigned">Unassigned</span>`;
+  }
+  const compact = Boolean(opts && opts.compact);
+  const alignEnd = Boolean(opts && opts.alignEnd);
+  const cls = `assign-badge-list${compact ? " assign-badge-list--compact" : ""}${alignEnd ? " assign-badge-list--end" : ""}`;
+  return `<div class="${cls}">${assignees.map((a) => {
+    const isLead = a.role === "Lead";
+    const roleLabel = isLead ? "Lead" : "Assisting";
+    return `<span class="assign-badge-row"><span class="assign-person-name">${escHtml(a.name)}</span> <span class="assign-role-badge ${isLead ? "lead" : "assisting"}">${roleLabel}</span></span>`;
+  }).join("")}</div>`;
 }
 
 /**
@@ -784,6 +816,8 @@ function initDatabase() {
   let bk = [];
   let wo = [];
   let transactions = [];
+  let pt = seedPt;
+  let sv = seedSv;
 
   const sourceData = (typeof DEMO_DATA !== "undefined" && DEMO_DATA)
     ? DEMO_DATA
@@ -815,6 +849,8 @@ function initDatabase() {
         if (Array.isArray(parsed.bk) && parsed.bk.length) bk = parsed.bk;
         if (Array.isArray(parsed.wo) && parsed.wo.length) wo = parsed.wo;
         if (Array.isArray(parsed.transactions) && parsed.transactions.length) transactions = parsed.transactions;
+        if (Array.isArray(parsed.pt) && parsed.pt.length) pt = parsed.pt;
+        if (Array.isArray(parsed.sv) && parsed.sv.length) sv = parsed.sv;
         if (typeof parsed._demoFixVersion === "string") {
           savedFixVersion = parsed._demoFixVersion;
         }
@@ -842,8 +878,8 @@ function initDatabase() {
     bk: bk,
     wo: wo,
     transactions: transactions,
-    pt: seedPt,
-    sv: seedSv,
+    pt: pt,
+    sv: sv,
     sales: Array.isArray(savedSales) ? savedSales : [],
     audit: Array.isArray(savedAudit) ? savedAudit : [],
     commission: {},
@@ -3786,17 +3822,12 @@ function getSvcCardHeaderText(job) {
 
 /**
  * Builds HTML for the ASSIGNED value on Service Status and My Jobs cards from getJobAssignees(job).
+ * Lists Lead first with a solid blue Lead badge, then each Assisting mechanic with a neutral Assisting badge.
  * @param {Object} job - Work order or card record.
  * @returns {string} HTML string.
  */
 function renderSvcAssignedHtml(job) {
-  const assignees = getJobAssignees(job);
-  if (!assignees.length) {
-    return `<span class="svc-unassigned">Unassigned</span>`;
-  }
-  return assignees
-    .map((a) => `<span class="svc-assignee-line"><span class="svc-assignee-name">${escHtml(a.name)}</span> <span class="svc-assignee-role">(${escHtml(a.role)})</span></span>`)
-    .join("");
+  return renderAssigneesBadgesHtml(job, { compact: true, alignEnd: true });
 }
 
 /**
@@ -4027,37 +4058,52 @@ const HIS_SAMPLE_MECHANICS = {
 };
 
 /**
- * Returns an array of assigned mechanic display names for a Service History job.
- * For sample job w15 (NOP-9967), returns ["Larpus", "Hiyo"].
- * For other jobs, returns [job.mech] or ["—"] if unassigned.
+ * Returns assigned mechanics as [{ name, role }] for a Service History job.
+ * Uses getJobAssignees(job) and preserves the w15 sample pair when no Assisting list is saved on w15 yet.
+ * @param {Object} job - Work order object.
+ * @returns {Array<{name: string, role: "Lead"|"Assisting"}>}
+ */
+function getHisAssignees(job) {
+  if (!job || typeof job !== "object") return [];
+  const assignees = getJobAssignees(job);
+  const hasExplicitAssist =
+    Object.prototype.hasOwnProperty.call(job, "assistingMechanics") ||
+    Object.prototype.hasOwnProperty.call(job, "assistingMechanic");
+  if (!hasExplicitAssist && job.id && HIS_SAMPLE_MECHANICS[job.id]) {
+    const sampleNames = HIS_SAMPLE_MECHANICS[job.id];
+    const seen = new Set(assignees.map((a) => a.name.toLowerCase()));
+    sampleNames.forEach((raw) => {
+      const n = resolveMechanicName(raw);
+      if (n && !seen.has(n.toLowerCase())) {
+        seen.add(n.toLowerCase());
+        assignees.push({ name: n, role: assignees.length === 0 ? "Lead" : "Assisting" });
+      }
+    });
+  }
+  return assignees;
+}
+
+/**
+ * Returns an array of assigned mechanic display names for a Service History job (Lead first, then Assisting).
+ * Returns ["—"] if unassigned.
  * @param {Object} job - Work order object.
  * @returns {Array<string>} Array of mechanic display names.
  */
 function getHisMechanics(job) {
-  if (!job) return ["—"];
-  if (job.id && HIS_SAMPLE_MECHANICS[job.id]) {
-    return HIS_SAMPLE_MECHANICS[job.id];
-  }
-  if (job.mech && job.mech.trim() && job.mech.trim().toLowerCase() !== "unassigned") {
-    return [job.mech.trim()];
-  }
-  return ["—"];
+  const assignees = getHisAssignees(job);
+  if (!assignees.length) return ["—"];
+  return assignees.map((a) => a.name);
 }
 
 /**
  * Renders HTML for assigned mechanic(s) in Service History table cells and record modal.
- * Shows single name in bold text, or two names stacked with ~4px gap.
+ * Shows Lead first with solid blue Lead badge, then each Assisting mechanic with neutral Assisting badge,
+ * stacked compactly one per line, or muted "Unassigned" when nobody is assigned.
  * @param {Object} job - Work order object.
  * @returns {string} HTML string.
  */
 function renderAssignedMechanicsHtml(job) {
-  const mechs = getHisMechanics(job);
-  if (mechs.length <= 1) {
-    return `<span style="font-weight:600;color:var(--text-primary)">${escHtml(mechs[0] || "—")}</span>`;
-  }
-  return `<div style="display:flex;flex-direction:column;gap:4px">
-    ${mechs.map((m) => `<span style="font-weight:600;color:var(--text-primary)">${escHtml(m)}</span>`).join("")}
-  </div>`;
+  return renderAssigneesBadgesHtml(getHisAssignees(job), { compact: true });
 }
 
 /**
@@ -4631,23 +4677,19 @@ function getRecentQuickFixHtml() {
 }
 
 /**
- * Resolves the 7 active Service Status job records from shared D.wo and D.bk records in fixed display order.
+ * Resolves active Service Status job records from shared D.wo and D.bk records in fixed display order,
+ * omitting jobs advanced to Ready for Pickup / Completed / Cancelled and prepending new intake jobs.
  * @returns {Array<Object>} Enriched active job records.
  */
 function getActiveServiceJobs() {
   const wos = (typeof D !== "undefined" && D && Array.isArray(D.wo)) ? D.wo : [];
   const bks = (typeof D !== "undefined" && D && Array.isArray(D.bk)) ? D.bk : [];
 
-  return ACTIVE_SERVICE_PLATES.map((plate) => {
-    const clean = plate.toUpperCase();
-    const b = bks.find((x) => x && x.plate && x.plate.trim().toUpperCase() === clean) || null;
-    const o = wos.find((w) => w && ((b && w.bid === b.id) || (w.plate && w.plate.trim().toUpperCase() === clean)) && w.st !== "Completed" && w.st !== "Cancelled") || null;
-    const fallback = REP_STATIC_CARDS.find((c) => c.plate === plate) || {};
-
-    const makeModel = b ? `${b.make || ""} ${b.model || ""}`.trim() : (fallback.motorcycle || "");
+  const mapRecord = (o, b, plate, fallback = {}) => {
+    const makeModel = b ? `${b.make || ""} ${b.model || ""}`.trim() : (fallback.motorcycle || (o && o.motorcycle) || "");
     const st = (o && o.st) || fallback.st || "In Progress";
     const rawFilter = (o && o.filter) || fallback.filter || (
-      st === "Awaiting Parts/Approval" || st === "Waiting for Mechanic" ? "awaiting" :
+      st === "Awaiting Parts/Approval" || st === "Waiting for Mechanic" || st === "Queued" || st === "Diagnosing" ? "awaiting" :
       st === "Checking" ? "checking" : "progress"
     );
     const filter = rawFilter === "waiting" ? "awaiting" : rawFilter;
@@ -4655,7 +4697,7 @@ function getActiveServiceJobs() {
     const badgeText =
       filter === "awaiting" ? "AWAITING PARTS/APPROVAL" :
       filter === "checking" ? "FINAL CHECK" :
-      ((o && o.badgeText) || fallback.badgeText || "IN PROGRESS");
+      getStatusDisplayLabel(st).toUpperCase();
     const mechBadgeText = isWaitingMech ? "WAITING MECHANIC" : badgeText;
     const svcList = o ? getJobServicesList(o) : [];
     const services = (o && o.servicesText) || (svcList.length ? svcList.join(", ") : "") || fallback.services || "\u2014";
@@ -4674,7 +4716,7 @@ function getActiveServiceJobs() {
     return {
       id: (o && o.id) || fallback.id || "",
       bid: (b && b.id) || (o && o.bid) || "",
-      plate: (b && b.plate) || plate,
+      plate: (b && b.plate) || (o && o.plate) || plate,
       recordNo: (b && b.recordNo) || getMotorcycleRecordNo(plate),
       motorcycle: makeModel,
       st,
@@ -4686,10 +4728,42 @@ function getActiveServiceJobs() {
       assistingMechanic: o && Object.prototype.hasOwnProperty.call(o, "assistingMechanic")
         ? o.assistingMechanic
         : (fallback.assistingMechanic || ""),
+      ...(o && Object.prototype.hasOwnProperty.call(o, "assistingMechanics") && Array.isArray(o.assistingMechanics)
+        ? { assistingMechanics: o.assistingMechanics.slice() }
+        : {}),
       services,
       total: totalStr
     };
+  };
+
+  const results = [];
+  const seenWoIds = new Set();
+
+  // Include newly created intake work orders that are still active
+  wos.forEach((o) => {
+    if (!o || !o._fromIntake) return;
+    if (o.st === "Completed" || o.st === "Cancelled" || o.st === "Ready for Pickup") return;
+    const b = o.bid ? bks.find((x) => x && x.id === o.bid) : null;
+    const plate = (b && b.plate) || o.plate || "NO PLATE";
+    seenWoIds.add(o.id);
+    results.push(mapRecord(o, b, plate, {}));
   });
+
+  // Resolve the 7 seeded active service plates in fixed order
+  ACTIVE_SERVICE_PLATES.forEach((plate) => {
+    const clean = plate.toUpperCase();
+    const b = bks.find((x) => x && x.plate && x.plate.trim().toUpperCase() === clean) || null;
+    const matchAll = wos.filter((w) => w && !seenWoIds.has(w.id) && ((b && w.bid === b.id) || (w.plate && w.plate.trim().toUpperCase() === clean)));
+    const o = matchAll.find((w) => w.st !== "Completed" && w.st !== "Cancelled" && w.st !== "Ready for Pickup") || null;
+    // If this plate's tracked work order was explicitly moved to Ready for Pickup / Completed / Cancelled, omit it
+    const fallback = REP_STATIC_CARDS.find((c) => c.plate === plate) || {};
+    const movedOut = !o && fallback.id && wos.some((w) => w && w.id === fallback.id && (w.st === "Ready for Pickup" || w.st === "Completed" || w.st === "Cancelled"));
+    if (movedOut) return;
+    if (o) seenWoIds.add(o.id);
+    results.push(mapRecord(o, b, plate, fallback));
+  });
+
+  return results;
 }
 
 /**
@@ -4845,7 +4919,7 @@ function getDashQuickActionsHtml(unassignedCount, awaitingCount, options = {}) {
             <div class="dash-qa-icon">${LINE_ICONS.rep}</div>
             <div class="dash-qa-text">
               <div class="dash-qa-label">Assign Mechanic</div>
-              <div class="dash-qa-hint">Unassigned jobs <span class="dash-qa-count">(${unassignedCount})</span></div>
+              <div class="dash-qa-hint">Unassigned jobs <span class="dash-qa-count" id="dash-qa-unassigned-count">(${unassignedCount})</span></div>
             </div>
           </button>
         ` : ""}
@@ -4887,12 +4961,12 @@ function dashMechanic() {
   const dn = countableWos.filter((o) => (o.done || "").slice(0, 10) == today());
 
   const activeJobs = getActiveServiceJobs();
-  const unassignedCount = activeJobs.filter((j) => getJobAssignees(j).length === 0).length;
+  const unassignedCount = activeJobs.filter((j) => !hasLeadMechanic(j)).length;
   const awaitingCount = activeJobs.filter((j) => j.filter === "awaiting").length;
   const myAssignedJobs = activeJobs.filter((j) =>
     getJobAssignees(j).some((a) => a.name.toLowerCase() === mechName.toLowerCase())
   );
-  const waitingJobs = activeJobs.filter((j) => getJobAssignees(j).length === 0);
+  const waitingJobs = activeJobs.filter((j) => !hasLeadMechanic(j));
   const myAssignedCount = myAssignedJobs.length;
 
   const d = new Date().toLocaleDateString("en-US", {
@@ -5178,15 +5252,61 @@ function renderCustTableHtml() {
 let inspSampleTab = "complaint";
 
 /**
- * Switches the active tab on the static sample job card and updates the panel.
- * Updates aria-selected, tabindex, active classes, and content without full page re-render.
- * @param {"complaint"|"estimates"} tab - Target tab key.
+ * Reads optional mechanic assignment fields from the Service Intake draft inside "moto1".
+ * Old saved drafts without assignment fields safely return empty defaults ("Unassigned").
+ * @returns {{ mech: string, assistingMechanic: string|Array<string>, assistingMechanics?: Array<string> }}
  */
-function setInspSampleTab(tab) {
+function getInspDraftAssignment() {
+  const draft = (typeof D !== "undefined" && D && D._inspDraft && typeof D._inspDraft === "object")
+    ? D._inspDraft
+    : null;
+  if (!draft) return { mech: "", assistingMechanic: "", assistingMechanics: [] };
+  const res = {
+    mech: typeof draft.mech === "string" ? draft.mech : "",
+    assistingMechanic: draft.assistingMechanic !== undefined ? draft.assistingMechanic : ""
+  };
+  if (Array.isArray(draft.assistingMechanics)) {
+    res.assistingMechanics = draft.assistingMechanics.slice();
+  }
+  return res;
+}
+
+/**
+ * Builds inner HTML for the ASSIGNED MECHANIC box in Service Intake Estimates & Details tab.
+ * Respects canAssignMechanic() role rule (read-only for Mechanic, button for Admin / System Admin).
+ * @returns {string} HTML string.
+ */
+function getInspAssignRowInnerHtml() {
+  const info = formatAssigneesDisplay(getInspDraftAssignment());
+  const canEdit = canAssignMechanic();
+  return `
+    <div class="jc-assign-row">
+      <div class="jc-assign-summary">${info.html}</div>
+      ${canEdit ? `
+        <button
+          type="button"
+          id="insp-assign-btn"
+          class="btn g sm insp-assign-btn"
+          onclick="openAssignMechanicModal({ mode: 'intake', opener: this })"
+        >${info.hasAssigned ? "Change" : "Assign mechanic"}</button>
+      ` : ""}
+    </div>
+  `;
+}
+
+/**
+ * Switches the active tab on the Service Intake job card and toggles panels in place
+ * so typed values are never lost. Updates both tab buttons strictly from inspSampleTab.
+ * @param {"complaint"|"estimates"} tab - Target tab key.
+ * @param {{ scrollToCard?: boolean, focusTab?: boolean }} [opts]
+ */
+function setInspSampleTab(tab, opts) {
   inspSampleTab = tab === "estimates" ? "estimates" : "complaint";
   const btnComplaint = $("insp-tab-btn-complaint");
   const btnEstimates = $("insp-tab-btn-estimates");
-  const panel = $("insp-tab-panel");
+  const panelComplaint = $("insp-panel-complaint");
+  const panelEstimates = $("insp-panel-estimates");
+  const panelWrap = $("insp-tab-panel");
 
   const isComplaint = inspSampleTab === "complaint";
 
@@ -5200,10 +5320,137 @@ function setInspSampleTab(tab) {
     btnEstimates.setAttribute("aria-selected", !isComplaint ? "true" : "false");
     btnEstimates.setAttribute("tabindex", !isComplaint ? "0" : "-1");
   }
-  if (panel) {
-    panel.setAttribute("aria-labelledby", isComplaint ? "insp-tab-btn-complaint" : "insp-tab-btn-estimates");
-    panel.innerHTML = isComplaint ? getInspSampleComplaintTabHtml() : getInspSampleEstimatesTabHtml();
+  if (panelWrap) {
+    panelWrap.setAttribute("aria-labelledby", isComplaint ? "insp-tab-btn-complaint" : "insp-tab-btn-estimates");
   }
+  if (panelComplaint) {
+    if (isComplaint) {
+      panelComplaint.removeAttribute("hidden");
+      panelComplaint.style.display = "block";
+    } else {
+      panelComplaint.setAttribute("hidden", "");
+      panelComplaint.style.display = "none";
+    }
+  }
+  if (panelEstimates) {
+    if (!isComplaint) {
+      panelEstimates.removeAttribute("hidden");
+      panelEstimates.style.display = "block";
+    } else {
+      panelEstimates.setAttribute("hidden", "");
+      panelEstimates.style.display = "none";
+    }
+  }
+
+  if (opts && opts.scrollToCard) {
+    const cardEl = document.querySelector(".insp-sample-card");
+    if (cardEl && typeof cardEl.scrollIntoView === "function") {
+      try { cardEl.scrollIntoView({ behavior: "smooth", block: "start" }); } catch (e) {}
+    } else if (typeof window !== "undefined" && typeof window.scrollTo === "function") {
+      window.scrollTo(0, 0);
+    }
+  }
+  if (opts && opts.focusTab) {
+    const targetBtn = isComplaint ? btnComplaint : btnEstimates;
+    if (targetBtn && typeof targetBtn.focus === "function") {
+      try { targetBtn.focus(); } catch (e) {}
+    }
+  }
+}
+
+/**
+ * Switches Service Intake tab from a bottom footer button, scrolling to the top of the card
+ * and moving keyboard focus to the newly active tab button.
+ * @param {"complaint"|"estimates"} tab - Target tab key.
+ */
+function switchInspTabFromFooter(tab) {
+  setInspSampleTab(tab, { scrollToCard: true, focusTab: true });
+}
+
+/**
+ * Creates a new work order in D.wo from Service Intake and navigates to Service Status.
+ * Copies optional Lead (mech) and Assisting (assistingMechanic) fields from D._inspDraft without requiring them.
+ */
+function sendIntakeToServiceStatus() {
+  if (!canOpen("rep")) {
+    showAppToast("Your role cannot send jobs to Service Status.");
+    return;
+  }
+  const assign = getInspDraftAssignment();
+  const assignees = getJobAssignees(assign);
+  const leadEntry = assignees.find((a) => a.role === "Lead");
+  const leadName = leadEntry ? leadEntry.name : "";
+  const assistList = assignees.filter((a) => a.role === "Assisting").map((a) => a.name);
+  const assistFirst = assistList[0] || "";
+
+  if (!Array.isArray(D.cu)) D.cu = [];
+  if (!Array.isArray(D.bk)) D.bk = [];
+  if (!Array.isArray(D.wo)) D.wo = [];
+
+  // Reuse or register the intake customer and motorcycle
+  let cust = D.cu.find((c) => c && String(c.name || "").trim().toLowerCase() === "alex mercer");
+  if (!cust) {
+    cust = { id: `c-insp-${Date.now()}`, name: "Alex Mercer", phone: "+63 917 123 4567" };
+    D.cu.push(cust);
+  }
+  let bikeRec = D.bk.find((b) => b && String(b.plate || "").trim().toUpperCase() === "ABC-1234");
+  if (!bikeRec) {
+    const usedCount = D.bk.length + 1;
+    bikeRec = {
+      id: `b-insp-${Date.now()}`,
+      cid: cust.id,
+      make: "Yamaha",
+      model: "Sniper 150 V2",
+      year: 2024,
+      plate: "ABC-1234",
+      recordNo: nextMotorcycleRecordNo(usedCount)
+    };
+    D.bk.push(bikeRec);
+  }
+
+  const woId = `w-insp-${Date.now()}`;
+  const st = leadName ? "Awaiting Parts/Approval" : "Waiting for Mechanic";
+  const newWo = {
+    id: woId,
+    bid: bikeRec.id,
+    plate: bikeRec.plate,
+    motorcycle: `${bikeRec.make} ${bikeRec.model}`.trim(),
+    mech: leadName,
+    assistingMechanic: assistFirst,
+    assistingMechanics: assistList.slice(),
+    st,
+    filter: "awaiting",
+    badgeText: "AWAITING PARTS/APPROVAL",
+    sv: [],
+    servicesText: "Ignition coil & spark plugs, Brake fluid flush",
+    totalOverride: 3250,
+    at: today(),
+    note: "Engine stutters on highway; brakes feel soft.",
+    notes: "Engine stutters on highway; brakes feel soft.",
+    complaints: ["Engine stutters", "Soft brakes", "General fluids check"],
+    findings: "Random/Multiple cylinder misfire detected, localized primarily to Cylinder 2.",
+    inspection: { enablePhysical: true, items: {}, obd: { codes: ["P0300", "P0302"] } },
+    items: [
+      { id: `${woId}-it-1`, name: "Ignition Coil (OEM Yamaha)", kind: "part", qty: 1, price: 1200, src: "shop" },
+      { id: `${woId}-it-2`, name: "DOT-4 Brake Fluid (500ml)", kind: "part", qty: 1, price: 320, src: "waiting" },
+      { id: `${woId}-it-3`, name: "Diagnostics & Brake Service", kind: "labor", qty: 1, price: 1200, src: "shop" }
+    ],
+    extra: [],
+    advances: [{ amount: 1000, at: today(), method: "Cash" }],
+    _fromIntake: true
+  };
+  D.wo.unshift(newWo);
+
+  // Clear optional draft assignment fields after sending
+  if (D._inspDraft && typeof D._inspDraft === "object") {
+    delete D._inspDraft.mech;
+    delete D._inspDraft.assistingMechanic;
+    delete D._inspDraft.assistingMechanics;
+  }
+  save();
+  showAppToast(`Sent ${bikeRec.plate} to Service Status`);
+  repStatusFilter = "all";
+  go("rep");
 }
 
 /**
@@ -5319,6 +5566,13 @@ function getInspSampleComplaintTabHtml() {
         </div>
       </div>
     </div>
+
+    <!-- Bottom Tab-Switch Action -->
+    <div class="insp-footer-actions insp-footer-actions--end">
+      <button type="button" class="btn insp-nav-btn" onclick="switchInspTabFromFooter('estimates')">
+        Next: Estimates &amp; Details &rarr;
+      </button>
+    </div>
   `;
 }
 
@@ -5433,6 +5687,14 @@ function getInspSampleEstimatesTabHtml() {
       </div>
     </div>
 
+    <!-- Section C2: Assigned Mechanic -->
+    <div class="insp-section">
+      <div class="insp-section-heading">ASSIGNED MECHANIC</div>
+      <div class="insp-assign-box" id="insp-assign-row">
+        ${getInspAssignRowInnerHtml()}
+      </div>
+    </div>
+
     <!-- Section D: Customer Information -->
     <div class="insp-section">
       <div class="insp-section-heading">CUSTOMER INFORMATION</div>
@@ -5449,11 +5711,14 @@ function getInspSampleEstimatesTabHtml() {
       <div class="insp-save-info-pill">Save info</div>
     </div>
 
-    <!-- Section E: Send to Service Status pill -->
+    <!-- Section E: Bottom Action Row -->
     <div class="insp-send-status-row">
-      <div class="insp-send-status-pill">
+      <button type="button" class="btn g insp-nav-btn" onclick="switchInspTabFromFooter('complaint')">
+        &larr; Back to Complaint &amp; Assessment
+      </button>
+      <button type="button" class="btn insp-send-status-btn" onclick="sendIntakeToServiceStatus()">
         Send to Service Status &rarr;
-      </div>
+      </button>
     </div>
   `;
 }
@@ -5554,13 +5819,18 @@ function getInspSampleJobHtml() {
           </button>
         </div>
 
-        <!-- Tab Panel Container -->
+        <!-- Tab Panel Container (both panels mounted so typed values survive switching) -->
         <div
           id="insp-tab-panel"
           role="tabpanel"
           aria-labelledby="insp-tab-btn-${inspSampleTab}"
         >
-          ${isComplaint ? getInspSampleComplaintTabHtml() : getInspSampleEstimatesTabHtml()}
+          <div id="insp-panel-complaint" ${isComplaint ? "" : "hidden"} style="${isComplaint ? "display:block" : "display:none"}">
+            ${getInspSampleComplaintTabHtml()}
+          </div>
+          <div id="insp-panel-estimates" ${!isComplaint ? "" : "hidden"} style="${!isComplaint ? "display:block" : "display:none"}">
+            ${getInspSampleEstimatesTabHtml()}
+          </div>
         </div>
       </div>
     </div>
@@ -5636,7 +5906,83 @@ function getRepFilterChipsHtml() {
 }
 
 /**
+ * Returns the next lifecycle status in ST for a work order status, or null if none.
+ * @param {string} st - Stored status value.
+ * @returns {string|null} Next stored status value in ST.
+ */
+function getNextJobStage(st) {
+  if (st === "Awaiting Parts/Approval" || st === "Waiting for Mechanic" || st === "Queued" || st === "Diagnosing") {
+    return "In Progress";
+  }
+  if (st === "In Progress") return "Checking";
+  if (st === "Checking") return "Ready for Pickup";
+  return null;
+}
+
+/**
+ * Maps a stored status value to its Service Status filter chip key.
+ * @param {string} st - Stored status value.
+ * @returns {"awaiting"|"progress"|"checking"|"all"}
+ */
+function getRepFilterForStatus(st) {
+  if (st === "Awaiting Parts/Approval" || st === "Waiting for Mechanic" || st === "Queued" || st === "Diagnosing") {
+    return "awaiting";
+  }
+  if (st === "In Progress") return "progress";
+  if (st === "Checking") return "checking";
+  return "all";
+}
+
+/**
+ * Advances a work order to its next lifecycle stage in ST.
+ * Shared single action called by both Service Status "Proceed to ..." buttons and Job Card modal stage buttons.
+ * Enforces role access inside the function, stamps Marked by (o.mech) when unassigned mechanic advances,
+ * saves to "moto1", shows toast, and updates only the cards grid, filter chips, and open modal.
+ * @param {string} woId - Work order ID.
+ */
+function advanceJobStage(woId) {
+  const u = getCurrentUser();
+  if (!u || !canOpen("rep")) {
+    showAppToast("Your role cannot advance job stages.");
+    return;
+  }
+  const o = woId ? g("wo", woId) : null;
+  if (!o) return;
+
+  const nextSt = getNextJobStage(o.st);
+  if (!nextSt) {
+    showAppToast("This job has no next stage.");
+    return;
+  }
+
+  // Stamp Marked by (o.mech) if unassigned and active user is a mechanic
+  if ((!o.mech || !String(o.mech).trim() || String(o.mech).trim() === "Unassigned") && u.activeRole === "mechanic") {
+    o.mech = displayUserName(u.name);
+  }
+
+  o.st = nextSt;
+  o.filter = getRepFilterForStatus(nextSt);
+  o.badgeText = getStatusDisplayLabel(nextSt).toUpperCase();
+  save();
+
+  const b = o.bid ? bike(o.bid) : null;
+  const labelTarget = (b && b.plate) || o.plate || getJobNumber(o);
+  showAppToast(`Moved ${labelTarget} to ${getStatusDisplayLabel(nextSt)}`);
+
+  // Update only filter chips (keeping active chip selected), cards grid, and any open Job Card modal
+  const chipsEl = $("rep-filter-chips");
+  if (chipsEl) chipsEl.innerHTML = getRepFilterChipsHtml();
+  const gridEl = $("rep-static-grid");
+  if (gridEl) gridEl.innerHTML = getRepCardsHtml();
+  if (inspActiveWoId && inspActiveWoId === woId && $("insp-ov") && $("insp-ov").classList.contains("on")) {
+    renderInspModal(woId);
+  }
+}
+
+/**
  * Builds HTML string for the Service Status repair cards matching current filter from shared job records.
+ * Each card shows a small "View job card" button under the top-right status badge and a full-width
+ * primary "Proceed to <next status>" button at the bottom calling advanceJobStage().
  * @returns {string} HTML string of cards.
  */
 function getRepCardsHtml() {
@@ -5646,8 +5992,22 @@ function getRepCardsHtml() {
     ? allJobs
     : allJobs.filter((item) => item.filter === activeKey);
 
+  if (!cards.length) {
+    return `<div class="rep-empty">No active jobs in this status.</div>`;
+  }
+
+  const roleCanAdvance = canOpen("rep");
+
   return cards.map((item) => {
     const hdr = getSvcCardHeaderText(item);
+    const plateTarget = item.plate || hdr.title;
+    const nextSt = getNextJobStage(item.st);
+    const nextLabel = nextSt ? getStatusDisplayLabel(nextSt) : "";
+    const canProceed = roleCanAdvance && Boolean(nextSt);
+    const disabledReason = !nextSt
+      ? "No next stage available for this status"
+      : "Your role cannot advance job stages";
+
     return `
     <div class="rep-card rep-static-card svc-card">
       <div class="rep-card-header">
@@ -5657,6 +6017,12 @@ function getRepCardsHtml() {
         </div>
         <div class="rep-card-badge">
           <span class="bd">${escHtml(item.badgeText)}</span>
+          <button
+            type="button"
+            class="btn g sm rep-view-jc-btn"
+            onclick="event.stopPropagation(); openInspModal('${escHtml(item.id)}')"
+            aria-label="View job card for ${escHtml(plateTarget)}"
+          >View job card</button>
         </div>
       </div>
       <div class="rep-card-divider"></div>
@@ -5674,12 +6040,22 @@ function getRepCardsHtml() {
           <b class="rep-card-val rep-card-total">${escHtml(item.total)}</b>
         </div>
       </div>
-      <button
-        type="button"
-        class="btn g rep-card-btn svc-job-card-btn"
-        onclick="openInspModal('${escHtml(item.id)}')"
-        aria-label="Open job card for ${escHtml(hdr.title)}"
-      >Job card \u2192</button>
+      ${canProceed ? `
+        <button
+          type="button"
+          class="btn rep-card-btn rep-proceed-btn"
+          onclick="event.stopPropagation(); advanceJobStage('${escHtml(item.id)}')"
+          aria-label="Proceed to ${escHtml(nextLabel)} for ${escHtml(plateTarget)}"
+        >Proceed to ${escHtml(nextLabel)}</button>
+      ` : `
+        <button
+          type="button"
+          class="btn rep-card-btn rep-proceed-btn"
+          disabled
+          title="${escHtml(disabledReason)}"
+          aria-label="${escHtml(disabledReason)}"
+        >${nextLabel ? `Proceed to ${escHtml(nextLabel)}` : "No next stage"}</button>
+      `}
     </div>
   `;
   }).join("");
@@ -5779,7 +6155,7 @@ function getDashAttentionRequiredHtml(countableWos) {
   const list = countableWos.filter((o) => {
     if (!isCountableJob(o)) return false;
     if (o.st === "Completed" || o.st === "Cancelled" || o.st === "Ready for Pickup") return false;
-    const isUnassigned = !o.mech || o.mech === "Unassigned" || o.mech.trim() === "";
+    const isUnassigned = !hasLeadMechanic(o);
     const isAwaiting = o.st === "Awaiting Parts/Approval";
     const isChecking = o.st === "Checking";
     return isUnassigned || isAwaiting || isChecking;
@@ -5811,15 +6187,19 @@ function getDashAttentionRequiredHtml(countableWos) {
     const plate = b && b.plate ? b.plate : (o.plate || "NO PLATE");
     const model = b ? `${b.make || ""} ${b.model || ""}`.trim() : (o.model || "");
 
-    const isUnassigned = !o.mech || o.mech === "Unassigned" || o.mech.trim() === "";
+    const isUnassigned = !hasLeadMechanic(o);
     let reasonText = "";
     let reasonCls = "";
     let btnLabel = "";
+    let btnOnclick = `openInspModal('${escHtml(o.id)}')`;
 
     if (isUnassigned) {
       reasonText = "No mechanic";
       reasonCls = "dash-reason-unassigned";
       btnLabel = "Assign";
+      if (canAssignMechanic()) {
+        btnOnclick = `openAssignMechanicModal({ mode: 'job', woId: '${escHtml(o.id)}', opener: this })`;
+      }
     } else if (o.st === "Awaiting Parts/Approval") {
       reasonText = "Awaiting parts/approval";
       reasonCls = "dash-reason-awaiting";
@@ -5845,13 +6225,14 @@ function getDashAttentionRequiredHtml(countableWos) {
             ${badge(o.st)}
             <span class="dash-reason-tag ${reasonCls}">${escHtml(reasonText)}</span>
           </div>
+          ${!isUnassigned ? `<div class="dash-row-assigned">${renderAssigneesBadgesHtml(o, { compact: true })}</div>` : ""}
         </div>
         <div class="dash-row-right">
           <span class="dash-row-total">${totalText}</span>
           <button
             type="button"
             class="btn sm dash-action-btn"
-            onclick="openInspModal('${o.id}')"
+            onclick="${btnOnclick}"
             aria-label="${btnLabel} for ${escHtml(plate)}"
           >
             ${btnLabel}
@@ -5890,7 +6271,7 @@ function getDashMechanicFloorStatusHtml(countableWos) {
   const unassignedJobs = countableWos.filter((o) => {
     if (!isCountableJob(o)) return false;
     if (o.st === "Completed" || o.st === "Cancelled" || o.st === "Ready for Pickup") return false;
-    return !o.mech || o.mech === "Unassigned" || o.mech.trim() === "";
+    return !hasLeadMechanic(o);
   });
 
   const unassignedPlates = unassignedJobs.map((o) => {
@@ -5907,8 +6288,8 @@ function getDashMechanicFloorStatusHtml(countableWos) {
       const mechJobs = countableWos.filter((o) => {
         if (!isCountableJob(o)) return false;
         const st = o.st;
-        if (st !== "In Progress" && st !== "Diagnosing" && st !== "Checking" && st !== "Awaiting Parts/Approval") return false;
-        return Boolean(o.mech && o.mech.trim().toLowerCase() === u.name.trim().toLowerCase());
+        if (st !== "In Progress" && st !== "Diagnosing" && st !== "Checking" && st !== "Awaiting Parts/Approval" && st !== "Waiting for Mechanic") return false;
+        return getJobAssignees(o).some((a) => a.name.toLowerCase() === u.name.trim().toLowerCase());
       });
 
       const platesList = mechJobs.map((o) => {
@@ -7374,7 +7755,7 @@ const R = {
 
     // Counts matching Active Repairs
     const activeServiceJobs = getActiveServiceJobs();
-    const unassignedCount = activeServiceJobs.filter((j) => getJobAssignees(j).length === 0).length;
+    const unassignedCount = activeServiceJobs.filter((j) => !hasLeadMechanic(j)).length;
     const awaitingCount = activeServiceJobs.filter((j) => j.filter === "awaiting").length;
 
     const d = new Date().toLocaleDateString("en-US", {
@@ -7563,7 +7944,7 @@ const R = {
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           ${isSuper() ? `<button type="button" class="btn g" data-demo="true" onclick="showDemoNotice()">Import CSV</button>` : ""}
-          <button type="button" class="btn" data-demo="true" onclick="showDemoNotice()">+ Add Menu Item</button>
+          <button type="button" class="btn" id="cat-add-btn" onclick="openCatItemModal('', '', this)">+ Add Menu Item</button>
         </div>
       </div>
 
@@ -7930,7 +8311,7 @@ function openRecord(id) {
             </div>
             <div class="rec-tl-body">
               <div><b>Services:</b> ${wSvcs || "—"}</div>
-              <div><b>Assigned Mechanic:</b> ${getHisMechanics(w).map(escHtml).join(", ")}</div>
+              <div><b>Assigned Mechanic:</b> ${renderAssignedMechanicsHtml(w)}</div>
               ${w.note ? `<div><b>Notes:</b> ${w.note}</div>` : ""}
             </div>
           </div>
@@ -8006,6 +8387,10 @@ document.onkeydown = (e) => {
     }
     if (mobileDrawerOpen) {
       closeAppDrawer();
+      return;
+    }
+    if ($("assign-ov") && $("assign-ov").classList.contains("on")) {
+      closeAssignMechanicModal();
       return;
     }
     if ($("bs-restore-ov") && $("bs-restore-ov").classList.contains("on")) {
@@ -8944,7 +9329,7 @@ const CAT_CHIPS = [
 
 /**
  * Returns the display category ("Service", "Part", or "Fluid") for a catalog item without altering stored data.
- * Items with stored kind "part" are shown as "Fluid" when their name matches a fluid keyword and not a part exception.
+ * Respects explicit item.category ("Part"|"Fluid") when saved, otherwise classifies stored "part" items by fluid keywords.
  * @param {Object|null} item - Catalog item with kind ("labor"|"part") and name.
  * @returns {"Service"|"Part"|"Fluid"|""} Display category label.
  */
@@ -8952,6 +9337,9 @@ function getCatDisplayCategory(item) {
   if (!item || typeof item !== "object") return "";
   if (item.kind === "labor") return "Service";
   if (item.kind === "part") {
+    if (item.category === "Part" || item.category === "Fluid") {
+      return item.category;
+    }
     const lowerName = String(item.name || "").toLowerCase();
     const fluidKeywords = ["oil", "fluid", "grease", "coolant", "lubricant", "lube", "cleaner", "additive", "solvent"];
     const partExceptions = ["filter", "seal", "gasket", "pad", "plug", "belt", "cable", "bearing", "bulb"];
@@ -9041,6 +9429,7 @@ function getCatalogItems(kindFilter = "all") {
         name: p.name || "Unnamed part",
         price: Number(p.cost) || 0,
         sku: p.sku || "",
+        category: p.category || "",
         costPrice: p.costPrice !== undefined ? p.costPrice : null
       });
     });
@@ -9057,6 +9446,9 @@ function getCatalogItems(kindFilter = "all") {
  * For Admin: Delete is hidden, and Cost/Margin columns are hidden.
  * @returns {string}
  */
+/** Active state for the Catalog Add/Edit Menu Item modal. */
+let _catModalState = null;
+
 function getCatTableHtml() {
   const q = catSearch.trim().toLowerCase();
   const all = getCatalogItems("all");
@@ -9077,6 +9469,8 @@ function getCatTableHtml() {
     return true;
   });
   const isSuperUser = isSuper();
+  const hidePriceCol = catFilter === "labor";
+  const colSpan = hidePriceCol ? 3 : 4;
 
   return `
     <div class="tw">
@@ -9085,16 +9479,17 @@ function getCatTableHtml() {
           <tr>
             <th>ITEM / SERVICE NAME</th>
             <th>CATEGORY</th>
-            <th class="r">PRICE</th>
+            ${hidePriceCol ? "" : `<th class="r">PRICE</th>`}
             <th class="r" style="width:140px">ACTIONS</th>
           </tr>
         </thead>
         <tbody>
           ${
             !filtered.length
-              ? `<tr><td colspan="4" style="text-align:center;color:var(--text-muted);padding:24px">No menu items found.</td></tr>`
+              ? `<tr><td colspan="${colSpan}" style="text-align:center;color:var(--text-muted);padding:24px">No menu items found.</td></tr>`
               : filtered.map((it) => {
                   const displayCat = getCatDisplayCategory(it);
+                  const isService = displayCat === "Service";
                   return `
                     <tr>
                       <td><b>${escHtml(it.name || "")}</b></td>
@@ -9103,9 +9498,11 @@ function getCatTableHtml() {
                           ${escHtml(displayCat || it.kind || "-")}
                         </span>
                       </td>
-                      <td class="r"><b>${P(it.price)}</b></td>
+                      ${hidePriceCol ? "" : `
+                        <td class="r">${isService ? `<span class="cat-price-hidden">—</span>` : `<b>${P(it.price)}</b>`}</td>
+                      `}
                       <td class="r" style="white-space:nowrap">
-                        <button type="button" class="btn g sm" data-demo="true" onclick="showDemoNotice()">Edit</button>
+                        <button type="button" class="btn g sm" onclick="openCatItemModal('${escHtml(it.type)}', '${escHtml(it.id)}', this)">Edit</button>
                         ${isSuperUser ? `
                           <button type="button" class="btn sm btn-destructive" style="margin-left:6px" data-demo="true" onclick="showDemoNotice()">Delete</button>
                         ` : ""}
@@ -9118,6 +9515,236 @@ function getCatTableHtml() {
       </table>
     </div>
   `;
+}
+
+/**
+ * Opens the Add/Edit Menu Item modal for Service & Parts Catalog using the shared #ov modal.
+ * Enforces canOpen("cat") inside the function. Hides the Price input when category is "Service"
+ * and shows it for "Part" and "Fluid" without losing typed text when switching categories.
+ * @param {""|"sv"|"pt"} [type=""] - Record collection when editing ("sv" or "pt"), empty when adding.
+ * @param {string} [id=""] - Record ID when editing.
+ * @param {HTMLElement|null} [opener=null] - Trigger element for focus return.
+ */
+function openCatItemModal(type = "", id = "", opener = null) {
+  if (!canOpen("cat")) {
+    showAppToast("Your role cannot edit the Service & Parts Catalog.");
+    return;
+  }
+
+  let isEdit = false;
+  let origName = "";
+  let origCat = catFilter === "labor" ? "Service" : (catFilter === "fluid" ? "Fluid" : "Part");
+  let storedPrice = 0;
+
+  if (type === "sv" && id) {
+    const rec = g("sv", id);
+    if (!rec) return;
+    isEdit = true;
+    origName = rec.name || "";
+    origCat = "Service";
+    storedPrice = Number.isFinite(Number(rec.labor)) ? Number(rec.labor) : 0;
+  } else if (type === "pt" && id) {
+    const rec = g("pt", id);
+    if (!rec) return;
+    isEdit = true;
+    origName = rec.name || "";
+    origCat = getCatDisplayCategory({ kind: "part", name: rec.name || "", category: rec.category || "" }) || "Part";
+    storedPrice = Number.isFinite(Number(rec.cost)) ? Number(rec.cost) : 0;
+  }
+
+  _catModalState = {
+    isEdit,
+    origType: isEdit ? type : "",
+    origId: isEdit ? id : "",
+    storedPrice,
+    opener: opener || (typeof document !== "undefined" ? document.activeElement : null)
+  };
+
+  const isService = origCat === "Service";
+  const initialPriceVal = isEdit ? String(storedPrice) : "";
+
+  M(`
+    <div class="cat-modal-wrap">
+      <div class="cat-modal-head">
+        <h2 style="margin:0;font-size:18px;font-weight:700;color:var(--text-primary)">${isEdit ? "Edit Menu Item" : "Add Menu Item"}</h2>
+        <button type="button" class="jc-close-btn" onclick="closeCatItemModal()" aria-label="Close dialog">✕</button>
+      </div>
+      <div class="cat-modal-body">
+        <div class="cat-field">
+          <label for="cat-item-name" class="cat-field-label">Item / Service Name</label>
+          <input
+            id="cat-item-name"
+            type="text"
+            class="cat-field-input"
+            value="${escHtml(origName)}"
+            placeholder="e.g. Change oil, Oil filter, Brake fluid"
+            autocomplete="off"
+          />
+        </div>
+        <div class="cat-field">
+          <label for="cat-item-cat" class="cat-field-label">Category</label>
+          <select id="cat-item-cat" class="cat-field-input" onchange="onCatModalCategoryChange()">
+            <option value="Service" ${origCat === "Service" ? "selected" : ""}>Service</option>
+            <option value="Part" ${origCat === "Part" ? "selected" : ""}>Part</option>
+            <option value="Fluid" ${origCat === "Fluid" ? "selected" : ""}>Fluid</option>
+          </select>
+        </div>
+        <div id="cat-item-price-wrap" class="cat-field" ${isService ? "hidden" : ""} style="${isService ? "display:none" : "display:flex"}">
+          <label for="cat-item-price" class="cat-field-label">Price (&#8369;)</label>
+          <input
+            id="cat-item-price"
+            type="number"
+            min="0"
+            step="0.01"
+            class="cat-field-input"
+            value="${escHtml(initialPriceVal)}"
+            placeholder="0"
+          />
+        </div>
+        <div id="cat-item-err" class="cat-field-err" role="alert" style="display:none"></div>
+      </div>
+      <div class="cat-modal-foot">
+        <button type="button" class="btn g cat-modal-btn" onclick="closeCatItemModal()">Cancel</button>
+        <button type="button" class="btn cat-modal-btn" onclick="saveCatItemModal()">Save</button>
+      </div>
+    </div>
+  `);
+
+  const nameInput = $("cat-item-name");
+  if (nameInput && typeof nameInput.focus === "function") {
+    try { nameInput.focus(); } catch (e) {}
+  }
+}
+
+/**
+ * Toggles the Price field visibility immediately when Category changes in the Catalog modal,
+ * without losing typed text or clearing an existing item's prefilled stored price.
+ */
+function onCatModalCategoryChange() {
+  const catEl = $("cat-item-cat");
+  const priceWrap = $("cat-item-price-wrap");
+  const priceEl = $("cat-item-price");
+  const errEl = $("cat-item-err");
+  if (!catEl || !priceWrap) return;
+
+  const isService = catEl.value === "Service";
+  if (isService) {
+    priceWrap.setAttribute("hidden", "");
+    priceWrap.style.display = "none";
+  } else {
+    priceWrap.removeAttribute("hidden");
+    priceWrap.style.display = "flex";
+    if (priceEl && !String(priceEl.value || "").trim() && _catModalState && _catModalState.isEdit) {
+      priceEl.value = String(_catModalState.storedPrice);
+    }
+  }
+  if (errEl) {
+    errEl.style.display = "none";
+    errEl.textContent = "";
+  }
+}
+
+/**
+ * Closes the Catalog Add/Edit Menu Item modal and restores focus to the trigger button.
+ */
+function closeCatItemModal() {
+  cm();
+  const opener = _catModalState && _catModalState.opener ? _catModalState.opener : null;
+  _catModalState = null;
+  if (opener && typeof opener.focus === "function") {
+    try { opener.focus(); } catch (e) {}
+  }
+}
+
+/**
+ * Validates and saves an added or edited Catalog menu item into D.sv or D.pt inside "moto1".
+ * New Service items save with price 0; edited Service items preserve their stored price untouched.
+ * Updates only #cat-table-wrap in place.
+ */
+function saveCatItemModal() {
+  if (!canOpen("cat")) {
+    closeCatItemModal();
+    return;
+  }
+  const st = _catModalState;
+  const nameEl = $("cat-item-name");
+  const catEl = $("cat-item-cat");
+  const priceEl = $("cat-item-price");
+  const errEl = $("cat-item-err");
+  if (!st || !nameEl || !catEl) return;
+
+  const showErr = (msg, focusTarget) => {
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.style.display = "block";
+    }
+    if (focusTarget && typeof focusTarget.focus === "function") {
+      try { focusTarget.focus(); } catch (e) {}
+    }
+  };
+
+  const name = String(nameEl.value || "").trim();
+  if (!name) {
+    showErr("Please enter an item or service name.", nameEl);
+    return;
+  }
+
+  const selectedCat = catEl.value === "Service" || catEl.value === "Fluid" ? catEl.value : "Part";
+  const isService = selectedCat === "Service";
+
+  let parsedPrice = 0;
+  if (!isService) {
+    const rawPrice = priceEl ? String(priceEl.value || "").trim() : "";
+    const num = Number(rawPrice);
+    if (rawPrice === "" || !Number.isFinite(num) || num < 0) {
+      showErr("Please enter a valid price (0 or higher).", priceEl);
+      return;
+    }
+    parsedPrice = Math.round(num * 100) / 100;
+  }
+
+  if (!Array.isArray(D.sv)) D.sv = [];
+  if (!Array.isArray(D.pt)) D.pt = [];
+
+  if (!st.isEdit) {
+    if (isService) {
+      D.sv.push({ id: `s${Date.now()}`, name, labor: 0, parts: [] });
+    } else {
+      D.pt.push({ id: `p${Date.now()}`, sku: "", name, cost: parsedPrice, category: selectedCat });
+    }
+  } else if (st.origType === "sv") {
+    const idx = D.sv.findIndex((x) => x && x.id === st.origId);
+    if (idx !== -1) {
+      const rec = D.sv[idx];
+      if (isService) {
+        rec.name = name;
+        rec.labor = Number.isFinite(Number(rec.labor)) ? Number(rec.labor) : 0;
+      } else {
+        D.sv.splice(idx, 1);
+        D.pt.push({ id: rec.id, sku: "", name, cost: parsedPrice, category: selectedCat });
+      }
+    }
+  } else if (st.origType === "pt") {
+    const idx = D.pt.findIndex((x) => x && x.id === st.origId);
+    if (idx !== -1) {
+      const rec = D.pt[idx];
+      if (!isService) {
+        rec.name = name;
+        rec.cost = parsedPrice;
+        rec.category = selectedCat;
+      } else {
+        const keptPrice = Number.isFinite(Number(rec.cost)) ? Number(rec.cost) : 0;
+        D.pt.splice(idx, 1);
+        D.sv.push({ id: rec.id, name, labor: keptPrice, parts: [] });
+      }
+    }
+  }
+
+  save();
+  const wrap = $("cat-table-wrap");
+  if (wrap) wrap.innerHTML = getCatTableHtml();
+  closeCatItemModal();
+  showAppToast(st.isEdit ? "Menu item updated" : "Menu item added");
 }
 
 /* ==========================================================
@@ -9249,27 +9876,62 @@ const INSPECTION_CHECKLIST = [
 
 function resetInspDraft() {}
 
-/** Active tab in Job Card modal ("cust" | "diag" | "items"). */
+/** Active tab in Job Card modal ("cust" | "items"). Old "diag" maps safely to "cust". */
 let jcActiveTab = "cust";
 
 /** Previously focused element prior to opening Job Card modal. */
 let lastActiveJobCardTrigger = null;
 
+/** Active target, opener, and working selection state for the shared Assign Mechanic picker modal. */
+let _assignModalTarget = null;
+let _assignModalOpener = null;
+let _assignModalState = { lead: "", assisting: [] };
+
+/**
+ * Checks whether the current active role is allowed to assign or change mechanics.
+ * Enforced inside all assign actions: Admin and System Admin may assign; Mechanic is read-only.
+ * @returns {boolean}
+ */
+function canAssignMechanic() {
+  return isSuper() || isAdmin();
+}
+
+/**
+ * Returns all active mechanic user accounts from saved users.
+ * @returns {Array<Object>} Active mechanic accounts.
+ */
+function getActiveMechanicAccounts() {
+  const users = typeof loadUsers === "function" ? loadUsers() : [];
+  return users.filter((u) => u && u.role === "mechanic" && u.active !== false);
+}
+
+/**
+ * Normalizes a Job Card modal tab key, mapping legacy "diag" / "cust" to "cust".
+ * @param {string} tabKey
+ * @returns {"cust"|"items"}
+ */
+function normalizeJobCardTab(tabKey) {
+  return tabKey === "items" ? "items" : "cust";
+}
+
 /**
  * Switches the active tab in the Job Card modal.
- * Preserves panel DOM so typed inputs survive switching tabs.
+ * Preserves panel DOM so typed inputs survive switching tabs, scrolls body to top,
+ * and optionally moves keyboard focus to the newly selected tab button.
  * @param {"cust"|"diag"|"items"} tabKey
+ * @param {boolean} [focusTab=false]
  */
-function switchJobCardTab(tabKey) {
-  jcActiveTab = tabKey;
-  const tabs = ["cust", "diag", "items"];
+function switchJobCardTab(tabKey, focusTab = false) {
+  jcActiveTab = normalizeJobCardTab(tabKey);
+  const tabs = ["cust", "items"];
   tabs.forEach((t) => {
     const btn = $(`jc-tab-${t}`);
     const panel = $(`jc-panel-${t}`);
-    const isActive = t === tabKey;
+    const isActive = t === jcActiveTab;
     if (btn) {
       btn.classList.toggle("active", isActive);
       btn.setAttribute("aria-selected", isActive ? "true" : "false");
+      btn.setAttribute("tabindex", isActive ? "0" : "-1");
     }
     if (panel) {
       if (isActive) {
@@ -9283,28 +9945,465 @@ function switchJobCardTab(tabKey) {
   });
   const bodyEl = document.querySelector(".jc-body");
   if (bodyEl) bodyEl.scrollTop = 0;
+  if (focusTab) {
+    const activeBtn = $(`jc-tab-${jcActiveTab}`);
+    if (activeBtn && typeof activeBtn.focus === "function") {
+      try { activeBtn.focus(); } catch (e) {}
+    }
+  }
 }
 
 /**
- * Handles Left and Right arrow key navigation across Job Card tabs.
+ * Handles Left, Right, Home, and End keyboard navigation across the two Job Card tabs.
  * @param {KeyboardEvent} e
  */
 function handleJobCardTabKeydown(e) {
-  const tabs = ["cust", "diag", "items"];
-  const curIdx = tabs.indexOf(jcActiveTab);
+  const tabs = ["cust", "items"];
+  const curIdx = tabs.indexOf(normalizeJobCardTab(jcActiveTab));
   if (curIdx === -1) return;
-  if (e.key === "ArrowRight") {
+  if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
     e.preventDefault();
-    const nextIdx = (curIdx + 1) % tabs.length;
-    switchJobCardTab(tabs[nextIdx]);
-    const nextBtn = $(`jc-tab-${tabs[nextIdx]}`);
-    if (nextBtn) nextBtn.focus();
-  } else if (e.key === "ArrowLeft") {
+    const nextIdx = e.key === "ArrowRight" ? (curIdx + 1) % tabs.length : (curIdx - 1 + tabs.length) % tabs.length;
+    switchJobCardTab(tabs[nextIdx], true);
+  } else if (e.key === "Home") {
     e.preventDefault();
-    const prevIdx = (curIdx - 1 + tabs.length) % tabs.length;
-    switchJobCardTab(tabs[prevIdx]);
-    const prevBtn = $(`jc-tab-${tabs[prevIdx]}`);
-    if (prevBtn) prevBtn.focus();
+    switchJobCardTab("cust", true);
+  } else if (e.key === "End") {
+    e.preventDefault();
+    switchJobCardTab("items", true);
+  }
+}
+
+/**
+ * Formats Lead and Assisting mechanic display markup with badges for Job Card and Service Intake assign rows.
+ * @param {Object|null} jobLike - Work order or intake draft with mech, assistingMechanics, and assistingMechanic fields.
+ * @returns {{ html: string, hasAssigned: boolean }}
+ */
+function formatAssigneesDisplay(jobLike) {
+  const assignees = getJobAssignees(jobLike);
+  if (!assignees.length) {
+    return {
+      html: `<span class="assign-unassigned">Unassigned</span>`,
+      hasAssigned: false
+    };
+  }
+  return {
+    html: renderAssigneesBadgesHtml(assignees),
+    hasAssigned: true
+  };
+}
+
+/**
+ * Builds the inner HTML of the "Assign mechanic" card inside the Job Card modal.
+ * @param {Object} o - Work order object.
+ * @returns {string} HTML string.
+ */
+function getJobCardAssignBodyHtml(o) {
+  const info = formatAssigneesDisplay(o);
+  const canEdit = canAssignMechanic() && o && o.st !== "Completed" && o.st !== "Cancelled";
+  return `
+    <div class="jc-assign-row">
+      <div class="jc-assign-summary">${info.html}</div>
+      ${canEdit ? `
+        <button
+          type="button"
+          id="jc-assign-btn"
+          class="btn g sm jc-assign-btn"
+          onclick="openAssignMechanicModal({ mode: 'job', woId: '${escHtml(o.id)}', opener: this })"
+        >${info.hasAssigned ? "Change" : "Assign"}</button>
+      ` : ""}
+    </div>
+  `;
+}
+
+/**
+ * Normalizes _assignModalState so at most one Lead exists, nobody is duplicated,
+ * and if any mechanic is selected, a Lead always exists (promoting first Assisting if needed).
+ */
+function normalizeAssignPickerState() {
+  const leadClean = String(_assignModalState.lead || "").trim();
+  const seen = new Set();
+  let lead = "";
+  const assisting = [];
+
+  if (leadClean) {
+    lead = leadClean;
+    seen.add(leadClean.toLowerCase());
+  }
+  (Array.isArray(_assignModalState.assisting) ? _assignModalState.assisting : []).forEach((raw) => {
+    const n = String(raw || "").trim();
+    if (!n || seen.has(n.toLowerCase())) return;
+    seen.add(n.toLowerCase());
+    if (!lead) {
+      lead = n;
+    } else {
+      assisting.push(n);
+    }
+  });
+
+  _assignModalState = { lead, assisting };
+}
+
+/**
+ * Re-renders only the mechanic rows and selected count inside #assign-md,
+ * preserving keyboard focus on the target mechanic's checkbox when provided.
+ * @param {string} [focusMechName=""] - Mechanic name whose checkbox should keep focus.
+ */
+function renderAssignPickerList(focusMechName = "") {
+  normalizeAssignPickerState();
+  const listEl = $("assign-opt-list");
+  const countEl = $("assign-selected-count");
+  const clearBtn = $("assign-clear-btn");
+  const mechanics = getActiveMechanicAccounts();
+  const leadLower = _assignModalState.lead.toLowerCase();
+  const assistSet = new Set(_assignModalState.assisting.map((n) => n.toLowerCase()));
+  const totalSelected = (_assignModalState.lead ? 1 : 0) + _assignModalState.assisting.length;
+
+  if (countEl) {
+    countEl.textContent = `${totalSelected} selected`;
+  }
+  if (clearBtn) {
+    clearBtn.disabled = totalSelected === 0;
+  }
+  if (!listEl) return;
+
+  if (!mechanics.length) {
+    listEl.innerHTML = `<div style="font-size:13px;color:var(--text-muted);padding:8px 0">No active mechanics found.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = mechanics.map((m, idx) => {
+    const mName = displayUserName(m.name);
+    const key = mName.toLowerCase();
+    const isLead = Boolean(leadLower) && key === leadLower;
+    const isAssist = !isLead && assistSet.has(key);
+    const isChecked = isLead || isAssist;
+    const chkId = `assign-mech-chk-${idx}`;
+    return `
+      <div class="assign-opt-row${isChecked ? " is-selected" : ""}">
+        <label class="assign-opt-main" for="${chkId}">
+          <input
+            type="checkbox"
+            id="${chkId}"
+            class="assign-row-check"
+            data-mech-name="${escHtml(mName)}"
+            ${isChecked ? "checked" : ""}
+            onchange="toggleAssignPickerMechanic(this.dataset.mechName, this.checked)"
+          />
+          <span class="assign-row-name">${escHtml(mName)}</span>
+          ${isLead ? `<span class="assign-role-badge lead">Lead</span>` : ""}
+          ${isAssist ? `<span class="assign-role-badge assisting">Assisting</span>` : ""}
+        </label>
+        ${isAssist ? `
+          <button
+            type="button"
+            class="btn g sm assign-make-lead-btn"
+            data-mech-name="${escHtml(mName)}"
+            onclick="makeAssignPickerLead(this.dataset.mechName)"
+            aria-label="Make ${escHtml(mName)} Lead"
+          >Make Lead</button>
+        ` : ""}
+      </div>
+    `;
+  }).join("");
+
+  if (focusMechName) {
+    const targetLower = String(focusMechName).toLowerCase();
+    const checks = Array.from(listEl.querySelectorAll(".assign-row-check"));
+    const match = checks.find((c) => String(c.dataset.mechName || "").toLowerCase() === targetLower);
+    if (match && typeof match.focus === "function") {
+      try { match.focus(); } catch (e) {}
+    }
+  }
+}
+
+/**
+ * Toggles a mechanic in the Assign Mechanic picker.
+ * First checked becomes Lead; unchecking Lead automatically promotes the first Assisting mechanic.
+ * @param {string} mechName
+ * @param {boolean} isChecked
+ */
+function toggleAssignPickerMechanic(mechName, isChecked) {
+  const name = String(mechName || "").trim();
+  if (!name) return;
+  const key = name.toLowerCase();
+  const leadKey = _assignModalState.lead.toLowerCase();
+
+  if (isChecked) {
+    if (!_assignModalState.lead) {
+      _assignModalState.lead = name;
+    } else if (key !== leadKey && !_assignModalState.assisting.some((n) => n.toLowerCase() === key)) {
+      _assignModalState.assisting.push(name);
+    }
+  } else {
+    if (key === leadKey) {
+      const nextLead = _assignModalState.assisting.shift() || "";
+      _assignModalState.lead = nextLead;
+    } else {
+      _assignModalState.assisting = _assignModalState.assisting.filter((n) => n.toLowerCase() !== key);
+    }
+  }
+  renderAssignPickerList(name);
+}
+
+/**
+ * Promotes an Assisting mechanic to Lead inside the Assign Mechanic picker,
+ * moving the previous Lead into the Assisting list.
+ * @param {string} mechName
+ */
+function makeAssignPickerLead(mechName) {
+  const name = String(mechName || "").trim();
+  if (!name) return;
+  const key = name.toLowerCase();
+  const prevLead = _assignModalState.lead;
+  if (prevLead && prevLead.toLowerCase() === key) return;
+
+  const remaining = _assignModalState.assisting.filter((n) => n.toLowerCase() !== key);
+  if (prevLead) {
+    remaining.unshift(prevLead);
+  }
+  _assignModalState.lead = name;
+  _assignModalState.assisting = remaining;
+  renderAssignPickerList(name);
+}
+
+/**
+ * Clears all selected mechanics inside the Assign Mechanic picker (Unassigned on Save).
+ */
+function clearAssignPickerAll() {
+  _assignModalState = { lead: "", assisting: [] };
+  renderAssignPickerList("");
+  const firstCheck = $("assign-opt-list") ? $("assign-opt-list").querySelector(".assign-row-check") : null;
+  if (firstCheck && typeof firstCheck.focus === "function") {
+    try { firstCheck.focus(); } catch (e) {}
+  }
+}
+
+/**
+ * Handles keyboard navigation (ArrowUp/ArrowDown across rows, Tab trap, Escape) inside the Assign Mechanic picker modal.
+ * @param {KeyboardEvent} e
+ */
+function handleAssignPickerKeydown(e) {
+  if (!e) return;
+  const md = $("assign-md");
+  if (!md) return;
+  if (e.key === "Escape") {
+    e.preventDefault();
+    e.stopPropagation();
+    closeAssignMechanicModal();
+    return;
+  }
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    const checks = Array.from(md.querySelectorAll(".assign-row-check:not([disabled])"));
+    if (!checks.length) return;
+    const idx = checks.indexOf(document.activeElement);
+    if (idx !== -1) {
+      e.preventDefault();
+      const next = e.key === "ArrowDown" ? (idx + 1) % checks.length : (idx - 1 + checks.length) % checks.length;
+      checks[next].focus();
+    }
+    return;
+  }
+  if (e.key === "Tab") {
+    const focusable = Array.from(md.querySelectorAll('button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'));
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  }
+}
+
+/**
+ * Opens the shared Assign Mechanic picker modal for either a saved work order or the Service Intake draft.
+ * Enforces canAssignMechanic() role guard inside the function.
+ * @param {{ mode: "job"|"intake", woId?: string, opener?: HTMLElement }} opts
+ */
+function openAssignMechanicModal(opts) {
+  if (!canAssignMechanic()) {
+    showAppToast("Only Admin or System Admin can assign mechanics.");
+    return;
+  }
+  if (!opts || (opts.mode !== "job" && opts.mode !== "intake")) return;
+
+  const allowedNames = getActiveMechanicAccounts().map((m) => displayUserName(m.name));
+  const allowedMap = new Map(allowedNames.map((n) => [n.toLowerCase(), n]));
+
+  let sourceList = [];
+  if (opts.mode === "job") {
+    const o = opts.woId ? g("wo", opts.woId) : null;
+    if (!o) return;
+    sourceList = getJobAssignees(o);
+  } else {
+    sourceList = getJobAssignees(getInspDraftAssignment());
+  }
+
+  let initLead = "";
+  const initAssist = [];
+  sourceList.forEach((a) => {
+    const canonical = allowedMap.get(String(a.name || "").toLowerCase());
+    if (!canonical) return;
+    if (a.role === "Lead" && !initLead) {
+      initLead = canonical;
+    } else if (canonical.toLowerCase() !== initLead.toLowerCase() && !initAssist.some((x) => x.toLowerCase() === canonical.toLowerCase())) {
+      initAssist.push(canonical);
+    }
+  });
+
+  _assignModalState = { lead: initLead, assisting: initAssist };
+  normalizeAssignPickerState();
+  _assignModalTarget = { mode: opts.mode, woId: opts.woId || "" };
+  _assignModalOpener = opts.opener || (typeof document !== "undefined" ? document.activeElement : null);
+
+  let ov = $("assign-ov");
+  let md = $("assign-md");
+  if (!ov && typeof document !== "undefined" && document.body) {
+    ov = document.createElement("div");
+    ov.id = "assign-ov";
+    ov.className = "ov assign-ov";
+    ov.setAttribute("role", "dialog");
+    ov.setAttribute("aria-modal", "true");
+    ov.setAttribute("aria-labelledby", "assign-modal-title");
+    ov.onclick = (e) => {
+      if (e.target && e.target.id === "assign-ov") closeAssignMechanicModal();
+    };
+    md = document.createElement("div");
+    md.id = "assign-md";
+    md.className = "md assign-md";
+    ov.appendChild(md);
+    document.body.appendChild(ov);
+  }
+  if (!ov || !md) return;
+
+  md.onkeydown = handleAssignPickerKeydown;
+  md.innerHTML = `
+    <div class="assign-modal-head">
+      <h2 id="assign-modal-title" style="margin:0;font-size:17px;font-weight:700;color:var(--text-primary)">Assign mechanic</h2>
+      <button type="button" class="jc-close-btn" onclick="closeAssignMechanicModal()" aria-label="Close assign picker">✕</button>
+    </div>
+    <div class="assign-modal-body">
+      <div class="assign-helper-bar">
+        <span class="assign-helper-text">Exactly one Lead. Others are Assisting.</span>
+        <span id="assign-selected-count" class="assign-selected-count" aria-live="polite">0 selected</span>
+      </div>
+      <div id="assign-opt-list" class="assign-opt-list" role="group" aria-label="Mechanics"></div>
+    </div>
+    <div class="assign-modal-foot assign-modal-foot--split">
+      <button type="button" id="assign-clear-btn" class="btn g assign-clear-btn" onclick="clearAssignPickerAll()">Clear all</button>
+      <div class="assign-modal-foot-right">
+        <button type="button" class="btn g assign-foot-btn" onclick="closeAssignMechanicModal()">Cancel</button>
+        <button type="button" class="btn assign-foot-btn" onclick="saveAssignMechanicModal()">Save</button>
+      </div>
+    </div>
+  `;
+
+  renderAssignPickerList("");
+  ov.classList.add("on");
+  const firstInput = md.querySelector(".assign-row-check");
+  if (firstInput && typeof firstInput.focus === "function") {
+    try { firstInput.focus(); } catch (e) {}
+  }
+}
+
+/**
+ * Closes the shared Assign Mechanic picker modal without closing any underlying modal and restores focus.
+ */
+function closeAssignMechanicModal() {
+  const ov = $("assign-ov");
+  if (ov) ov.classList.remove("on");
+  const opener = _assignModalOpener;
+  _assignModalTarget = null;
+  _assignModalOpener = null;
+  if (opener && typeof opener.focus === "function") {
+    try { opener.focus(); } catch (e) {}
+  }
+}
+
+/**
+ * Saves the selected Lead and Assisting mechanic(s) from the picker into either the work order
+ * or the Service Intake draft (inside "moto1"), then updates only the affected UI fragments in place.
+ * Stores Lead in mech, full Assisting array in assistingMechanics, and first Assisting in assistingMechanic.
+ */
+function saveAssignMechanicModal() {
+  if (!canAssignMechanic()) {
+    closeAssignMechanicModal();
+    return;
+  }
+  const md = $("assign-md");
+  const target = _assignModalTarget;
+  if (!md || !target) return;
+
+  normalizeAssignPickerState();
+  const leadVal = _assignModalState.lead;
+  const assistList = _assignModalState.assisting.slice();
+  const assistFirst = assistList[0] || "";
+
+  if (target.mode === "job") {
+    const o = target.woId ? g("wo", target.woId) : null;
+    if (!o) {
+      closeAssignMechanicModal();
+      return;
+    }
+    o.mech = leadVal;
+    o.assistingMechanics = assistList;
+    o.assistingMechanic = assistFirst;
+    save();
+
+    // Update Job Card modal assignment card and Customer & bike Assigned field in place
+    const assignBody = $("jc-assign-card-body");
+    if (assignBody) assignBody.innerHTML = getJobCardAssignBodyHtml(o);
+    const infoAssigned = $("jc-info-assigned");
+    if (infoAssigned) {
+      infoAssigned.innerHTML = renderAssigneesBadgesHtml(o, { compact: true });
+    }
+    // Update Service Status cards grid behind the modal
+    const gridEl = $("rep-static-grid");
+    if (gridEl) gridEl.innerHTML = getRepCardsHtml();
+
+    // Update Dashboard panels and Quick Actions unassigned count in place if currently open
+    const dashPanel = $("dash-tab-panel");
+    if (dashPanel && typeof getDashTabPanelHtml === "function") {
+      const countableWos = (Array.isArray(D.wo) ? D.wo : []).filter(isCountableJob);
+      const pendingPaymentJobs = countableWos.filter((w) => w.st === "Ready for Pickup");
+      dashPanel.innerHTML = getDashTabPanelHtml(dashTab, countableWos, pendingPaymentJobs);
+    }
+    const dashUnassignedEl = $("dash-qa-unassigned-count");
+    if (dashUnassignedEl) {
+      const activeServiceJobs = getActiveServiceJobs();
+      const unassignedCount = activeServiceJobs.filter((j) => !hasLeadMechanic(j)).length;
+      dashUnassignedEl.textContent = `(${unassignedCount})`;
+    }
+
+    // Point focus restore to the refreshed Assign/Change button inside the Job Card modal if open
+    const refreshedBtn = $("jc-assign-btn");
+    if (refreshedBtn && $("insp-ov") && $("insp-ov").classList.contains("on")) {
+      _assignModalOpener = refreshedBtn;
+    }
+    closeAssignMechanicModal();
+    showAppToast("Mechanic assignment updated");
+    return;
+  }
+
+  if (target.mode === "intake") {
+    if (!D._inspDraft || typeof D._inspDraft !== "object") {
+      D._inspDraft = {};
+    }
+    D._inspDraft.mech = leadVal;
+    D._inspDraft.assistingMechanics = assistList;
+    D._inspDraft.assistingMechanic = assistFirst;
+    save();
+
+    const rowEl = $("insp-assign-row");
+    if (rowEl) rowEl.innerHTML = getInspAssignRowInnerHtml();
+    const refreshedBtn = $("insp-assign-btn");
+    if (refreshedBtn) _assignModalOpener = refreshedBtn;
+    closeAssignMechanicModal();
+    showAppToast("Mechanic assignment saved to intake draft");
   }
 }
 
@@ -9500,10 +10599,10 @@ function renderInspModal(id) {
   const jcPrimaryId = usesRecordNoTitles()
     ? (getMotorcycleRecordNo(o) || "Unregistered")
     : (b && b.plate ? b.plate : "NO PLATE");
-  const jcAssignees = getJobAssignees(o);
-  const jcAssignedText = jcAssignees.length
-    ? jcAssignees.map((a) => `${a.name} (${a.role})`).join(", ")
-    : "Unassigned";
+  const jcAssignedHtml = renderAssigneesBadgesHtml(o, { compact: true });
+
+  // Ensure active tab is normalized ("diag" -> "cust")
+  jcActiveTab = normalizeJobCardTab(jcActiveTab);
 
   // Ensure modal container has jc-modal class
   md.className = "insp-md jc-modal";
@@ -9526,7 +10625,7 @@ function renderInspModal(id) {
       ${getJobCardStageControlHtml(o)}
     </div>
 
-    <!-- 3. Tabs Navigation Row (Always Visible) -->
+    <!-- 3. Tabs Navigation Row (Always Visible - 2 Tabs) -->
     <div class="jc-tabs" role="tablist" aria-label="Job Card Tabs" onkeydown="handleJobCardTabKeydown(event)">
       <button
         type="button"
@@ -9534,24 +10633,12 @@ function renderInspModal(id) {
         id="jc-tab-cust"
         aria-selected="${jcActiveTab === "cust" ? "true" : "false"}"
         aria-controls="jc-panel-cust"
+        tabindex="${jcActiveTab === "cust" ? "0" : "-1"}"
         class="jc-tab ${jcActiveTab === "cust" ? "active" : ""}"
         onclick="switchJobCardTab('cust')"
       >
-        <span class="jc-tab-full">Customer &amp; bike</span>
-        <span class="jc-tab-short">Customer</span>
-      </button>
-
-      <button
-        type="button"
-        role="tab"
-        id="jc-tab-diag"
-        aria-selected="${jcActiveTab === "diag" ? "true" : "false"}"
-        aria-controls="jc-panel-diag"
-        class="jc-tab ${jcActiveTab === "diag" ? "active" : ""}"
-        onclick="switchJobCardTab('diag')"
-      >
-        <span class="jc-tab-full">Complaint &amp; diagnosis</span>
-        <span class="jc-tab-short">Complaint</span>
+        <span class="jc-tab-full">Customer, bike &amp; diagnosis</span>
+        <span class="jc-tab-short">Details</span>
       </button>
 
       <button
@@ -9560,6 +10647,7 @@ function renderInspModal(id) {
         id="jc-tab-items"
         aria-selected="${jcActiveTab === "items" ? "true" : "false"}"
         aria-controls="jc-panel-items"
+        tabindex="${jcActiveTab === "items" ? "0" : "-1"}"
         class="jc-tab ${jcActiveTab === "items" ? "active" : ""}"
         onclick="switchJobCardTab('items')"
       >
@@ -9570,7 +10658,7 @@ function renderInspModal(id) {
 
     <!-- 4. Tab Panels Container -->
     <div class="jc-body">
-      <!-- Panel 1: Customer & bike -->
+      <!-- Panel 1: Merged Customer, bike & diagnosis -->
       <div
         id="jc-panel-cust"
         role="tabpanel"
@@ -9597,7 +10685,7 @@ function renderInspModal(id) {
           </div>
           <div class="jc-info-item">
             <span class="jc-info-label">Assigned</span>
-            <span class="jc-info-val">${escHtml(jcAssignedText)}</span>
+            <span class="jc-info-val" id="jc-info-assigned">${jcAssignedHtml}</span>
           </div>
           <div class="jc-info-item">
             <span class="jc-info-label">Current Status</span>
@@ -9616,16 +10704,7 @@ function renderInspModal(id) {
             }
           </div>
         ` : ""}
-      </div>
 
-      <!-- Panel 2: Complaint & diagnosis -->
-      <div
-        id="jc-panel-diag"
-        role="tabpanel"
-        aria-labelledby="jc-tab-diag"
-        ${jcActiveTab === "diag" ? "" : "hidden"}
-        style="${jcActiveTab === "diag" ? "display:block" : "display:none"}"
-      >
         <!-- Customer Complaints & Requests Card -->
         <div class="jc-card">
           <div style="font-weight:700;font-size:14px;color:var(--text-primary);margin-bottom:10px">Customer Complaints &amp; Requests</div>
@@ -9702,6 +10781,21 @@ function renderInspModal(id) {
             <div style="font-size:13px;white-space:pre-wrap">${escHtml(o.remarks)}</div>
           </div>
         ` : ""}
+
+        <!-- Assign Mechanic Card -->
+        <div class="jc-card" id="jc-assign-card">
+          <div style="font-weight:700;font-size:14px;color:var(--text-primary);margin-bottom:10px">Assign mechanic</div>
+          <div id="jc-assign-card-body">
+            ${getJobCardAssignBodyHtml(o)}
+          </div>
+        </div>
+
+        <!-- Bottom Tab-Switch Button -->
+        <div class="jc-next-row">
+          <button type="button" class="btn jc-next-tab-btn" onclick="switchJobCardTab('items', true)">
+            Next: Items &amp; accounting &rarr;
+          </button>
+        </div>
       </div>
 
       <!-- Panel 3: Items & accounting -->
@@ -9748,6 +10842,13 @@ function renderInspModal(id) {
               No itemized rows yet. Total comes from the job's recorded amount.
             </div>
           </div>
+        </div>
+
+        <!-- Bottom Tab-Switch Back Button -->
+        <div class="jc-back-row">
+          <button type="button" class="btn g jc-back-tab-btn" onclick="switchJobCardTab('cust', true)">
+            &larr; Back: Customer, bike &amp; diagnosis
+          </button>
         </div>
       </div>
     </div>
@@ -10532,7 +11633,11 @@ function getItemsBuilderHtml(context, options = {}) {
  * @returns {string} HTML string.
  */
 function getJobCardStageControlHtml(o) {
-  const isAwaiting = o.st === "Awaiting Parts/Approval" || o.st === "Queued" || o.st === "Diagnosing";
+  const isAwaiting =
+    o.st === "Awaiting Parts/Approval" ||
+    o.st === "Waiting for Mechanic" ||
+    o.st === "Queued" ||
+    o.st === "Diagnosing";
   const isInProgress = o.st === "In Progress";
   const isChecking = o.st === "Checking";
   const isReady = o.st === "Ready for Pickup";
@@ -10564,7 +11669,7 @@ function getJobCardStageControlHtml(o) {
         type="button"
         class="btn sm"
         style="background:#2563EB"
-        data-demo="true" onclick="showDemoNotice()"
+        onclick="advanceJobStage('${escHtml(o.id)}')"
       >
         Parts Ready &amp; Customer Approved -> Start Repair →
       </button>
@@ -10582,7 +11687,7 @@ function getJobCardStageControlHtml(o) {
         type="button"
         class="btn sm"
         style="background:#2563EB"
-        data-demo="true" onclick="showDemoNotice()"
+        onclick="advanceJobStage('${escHtml(o.id)}')"
       >
         Repair Done -> Move to Stage 4: Final Check →
       </button>
@@ -10608,7 +11713,7 @@ function getJobCardStageControlHtml(o) {
         type="button"
         class="btn sm"
         style="background:#2563EB"
-        data-demo="true" onclick="showDemoNotice()"
+        onclick="advanceJobStage('${escHtml(o.id)}')"
       >
         Passed Final Check -> Send to Transactions &amp; Billing →
       </button>
